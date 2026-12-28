@@ -1,0 +1,29 @@
+{
+  "name": "formflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-powered handwritten student admission digitisation and Sri Lanka Ministry of Education NEMIS/SIS automation system.",
+  "scripts": {
+    "dev:web": "corepack pnpm --filter @formflow/web dev",
+    "dev:api": "corepack pnpm --filter @formflow/api dev",
+    "build": "corepack pnpm -r build",
+    "build:packages": "corepack pnpm --filter \"./packages/*\" build",
+    "build:web": "corepack pnpm --filter @formflow/web build",
+    "build:extension": "corepack pnpm --filter @formflow/extension build",
+    "typecheck": "corepack pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.14.1",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

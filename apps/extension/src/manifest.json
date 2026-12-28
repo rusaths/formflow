@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "FormFlow — EMIS Admission Assistant",
+  "version": "0.1.0",
+  "description": "Review verified student admission data and fill Sri Lanka MoE EMIS/SIS admission forms section by section.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["sidePanel", "storage", "activeTab", "tabs"],
+  "host_permissions": ["https://sis.emis.moe.gov.lk/*"],
+  "action": {
+    "default_title": "Open FormFlow Side Panel"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://sis.emis.moe.gov.lk/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

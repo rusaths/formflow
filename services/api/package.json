@@ -1,0 +1,27 @@
+{
+  "name": "@formflow/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@formflow/form-schema": "workspace:*",
+    "@formflow/realtime": "workspace:*",
+    "@formflow/shared-types": "workspace:*",
+    "@formflow/shared-utils": "workspace:*",
+    "@formflow/validation": "workspace:*",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.1",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}
