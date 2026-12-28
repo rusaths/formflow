@@ -7,7 +7,10 @@ import {
   attachRealtimeWebSocket,
   PairingSessionRegistry
 } from '@formflow/realtime';
+import { listOcrProviderStatuses } from '@formflow/ocr-engine';
+import { listAiProviderStatuses } from '@formflow/ai-extraction';
 import { FileDataStore } from './store/fileStore';
+import { executeStudentOcrPipeline } from './ocrRunner';
 import { seedLocalDevFixtures } from './fixtures/devFixtures';
 
 const PORT = Number(process.env.API_PORT ?? 4000);
@@ -36,6 +39,12 @@ const createPairingSchema = z.object({
   desktopClientId: z.string().min(1).default('desktop-web'),
   transportMode: z.enum(['lan', 'relay']).default('lan'),
   batchId: z.string().nullable().optional()
+});
+
+const runOcrSchema = z.object({
+  ocrProvider: z.string().min(1).optional(),
+  aiProvider: z.string().min(1).optional(),
+  institutionalConsentGranted: z.boolean().optional()
 });
 
 function getLocalLanAddresses(): string[] {
@@ -315,7 +324,22 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
             sendJson(res, 400, { error: 'Invalid student update payload' });
             return;
           }
-          const updated = store.updateStudent(studentId, parsed.data);
+          const patch = { ...parsed.data };
+          if (patch.sectionStatuses && !patch.processingStatus) {
+            const values = Object.values(patch.sectionStatuses);
+            const appliedCount = values.filter((s) => s === 'applied').length;
+            const readyOrAppliedCount = values.filter(
+              (s) => s === 'ready_to_apply' || s === 'applied'
+            ).length;
+            if (appliedCount === 5) {
+              patch.processingStatus = 'completed';
+            } else if (appliedCount > 0) {
+              patch.processingStatus = 'partially_applied';
+            } else if (readyOrAppliedCount === 5) {
+              patch.processingStatus = 'verified';
+            }
+          }
+          const updated = store.updateStudent(studentId, patch);
           if (!updated) {
             sendJson(res, 404, { error: 'Student not found' });
             return;
@@ -328,6 +352,67 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           sendJson(res, ok ? 200 : 404, ok ? { deleted: true } : { error: 'Student not found' });
           return;
         }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/providers') {
+        sendJson(res, 200, {
+          activeOcrProvider: process.env.OCR_PROVIDER ?? 'local-stub',
+          activeAiProvider: process.env.AI_PROVIDER ?? 'local-rule',
+          institutionalConsentConfigured: process.env.INSTITUTIONAL_AI_CONSENT === 'true',
+          ocrProviders: listOcrProviderStatuses(),
+          aiProviders: listAiProviderStatuses()
+        });
+        return;
+      }
+
+      const studentOcrMatch = pathname.match(/^\/api\/students\/([^/]+)\/ocr$/);
+      if (studentOcrMatch) {
+        const studentId = studentOcrMatch[1]!;
+        if (req.method === 'GET') {
+          const ocrRun = store.getOcrRun(studentId);
+          if (!ocrRun) {
+            sendJson(res, 404, { error: 'No OCR results found for this student' });
+            return;
+          }
+          sendJson(res, 200, { ocrRun });
+          return;
+        }
+        if (req.method === 'POST') {
+          const parsed = runOcrSchema.safeParse(await readJsonBody(req));
+          if (!parsed.success) {
+            sendJson(res, 400, { error: 'Invalid OCR request options' });
+            return;
+          }
+          const result = await executeStudentOcrPipeline(store, studentId, parsed.data);
+          sendJson(res, 200, result);
+          return;
+        }
+      }
+
+      const batchOcrMatch = pathname.match(/^\/api\/batches\/([^/]+)\/ocr$/);
+      if (req.method === 'POST' && batchOcrMatch) {
+        const batchId = batchOcrMatch[1]!;
+        const parsed = runOcrSchema.safeParse(await readJsonBody(req));
+        if (!parsed.success) {
+          sendJson(res, 400, { error: 'Invalid batch OCR options' });
+          return;
+        }
+        const candidates = store.listStudents(batchId).filter((s) => s.pages.length > 0);
+        const processed: Array<{ studentId: string; status: 'ok' | 'error'; message?: string }> = [];
+        for (const s of candidates) {
+          try {
+            await executeStudentOcrPipeline(store, s.id, parsed.data);
+            processed.push({ studentId: s.id, status: 'ok' });
+          } catch (err) {
+            processed.push({
+              studentId: s.id,
+              status: 'error',
+              message: err instanceof Error ? err.message : 'OCR failed'
+            });
+          }
+        }
+        sendJson(res, 200, { batchId, processedCount: processed.length, results: processed });
+        return;
       }
 
       if (req.method === 'POST' && pathname === '/api/dev/seed-fixtures') {
@@ -343,6 +428,18 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       const code = err instanceof Error ? err.message : 'INTERNAL_ERROR';
+      if (code === 'STUDENT_NOT_FOUND') {
+        sendJson(res, 404, { error: 'Student not found' });
+        return;
+      }
+      if (code === 'NO_PAGES_ATTACHED' || code === 'PAGE_FILES_MISSING') {
+        sendJson(res, 400, { error: 'Attach at least one scanned page before running OCR' });
+        return;
+      }
+      if (code.startsWith('CONSENT_REQUIRED:')) {
+        sendJson(res, 403, { error: code });
+        return;
+      }
       if (code === 'PAYLOAD_TOO_LARGE') {
         sendJson(res, 413, { error: 'Document payload exceeds 25 MB limit' });
         return;

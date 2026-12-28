@@ -28,6 +28,7 @@ import {
   type TransferCompleteInfo,
   type TransferProgressInfo
 } from '../../services/communication';
+import { runStudentOcrApi } from '../../services/ocr';
 
 export function ScannerPage() {
   const { batches, studentRecords, settings, refreshFromApi, updateStudent } = useAppStore();
@@ -170,9 +171,23 @@ export function ScannerPage() {
   );
 
   const handleQueueStudentOcr = async (studentId: string) => {
-    const record = studentRecords.find((s) => s.id === studentId);
-    if (!record) return;
-    await updateStudent({ ...record, processingStatus: 'pending_ocr' });
+    setErrorMsg(null);
+    try {
+      await runStudentOcrApi(studentId, {
+        ocrProvider: settings.ocrProvider,
+        aiProvider: settings.aiProvider,
+        institutionalConsentGranted: settings.institutionalConsent
+      });
+      await refreshFromApi();
+    } catch (err) {
+      const record = studentRecords.find((s) => s.id === studentId);
+      if (record) {
+        await updateStudent({ ...record, processingStatus: 'pending_ocr' });
+      }
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Could not run OCR immediately; marked pending.'
+      );
+    }
   };
 
   return (

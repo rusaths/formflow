@@ -18,7 +18,9 @@
   "dependencies": {
     "@formflow/shared-types": "workspace:*",
     "@formflow/form-schema": "workspace:*",
-    "@formflow/ocr-engine": "workspace:*"
+    "@formflow/ocr-engine": "workspace:*",
+    "@formflow/validation": "workspace:*",
+    "@formflow/shared-utils": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

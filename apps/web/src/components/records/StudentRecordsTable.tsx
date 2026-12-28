@@ -42,12 +42,27 @@ export function StudentRecordsTable({
               <th className="px-4 py-3 font-medium">Grade</th>
               <th className="px-4 py-3 font-medium">Batch</th>
               <th className="px-4 py-3 font-medium">Pages</th>
+              <th className="px-4 py-3 font-medium">EMIS Progress</th>
               <th className="px-4 py-3 font-medium">Status</th>
               <th className="px-4 py-3 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {students.map((student) => (
+            {students.map((student) => {
+              const appliedCount = Object.values(student.sectionStatuses).filter(
+                (s) => s === 'applied'
+              ).length;
+              const statusTone =
+                student.processingStatus === 'completed'
+                  ? 'success'
+                  : student.processingStatus === 'partially_applied' ||
+                      student.processingStatus === 'awaiting_review'
+                    ? 'warning'
+                    : student.processingStatus === 'error'
+                      ? 'danger'
+                      : 'forest';
+
+              return (
               <tr key={student.id} className="hover:bg-forest-50/40 transition-colors">
                 <td className="px-4 py-3 font-medium text-slate-900">
                   <Link
@@ -76,7 +91,20 @@ export function StudentRecordsTable({
                 </td>
                 <td className="px-4 py-3 text-slate-600">{student.pageCount}</td>
                 <td className="px-4 py-3">
-                  <Badge tone="forest">{student.processingStatus.replace(/_/g, ' ')}</Badge>
+                  <div className="flex items-center gap-2">
+                    <div className="w-16 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                      <div
+                        className="h-full bg-forest-800 transition-all"
+                        style={{ width: `${(appliedCount / 5) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-medium text-slate-600 tabular-nums">
+                      {appliedCount}/5
+                    </span>
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <Badge tone={statusTone}>{student.processingStatus.replace(/_/g, ' ')}</Badge>
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center justify-end gap-1.5">
@@ -107,7 +135,8 @@ export function StudentRecordsTable({
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -1,14 +1,25 @@
+# Dependencies
 node_modules/
+
+# Build outputs
 dist/
 build/
+coverage/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+
+# Operating system files
 .DS_Store
 Thumbs.db
 
+# Local databases
 *.sqlite
 *.db
+
+# Sensitive student data
 uploads/
 scanned-forms/
 student-records/

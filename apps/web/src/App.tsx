@@ -19,6 +19,7 @@ export function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/students" element={<StudentsPage />} />
             <Route path="/students/:id" element={<StudentDetailPage />} />
+            <Route path="/review/:id" element={<StudentDetailPage />} />
             <Route path="/batches" element={<BatchesPage />} />
             <Route path="/scanner" element={<ScannerPage />} />
             <Route path="/settings" element={<SettingsPage />} />

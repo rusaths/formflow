@@ -206,6 +206,12 @@ importers:
       '@formflow/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
+      '@formflow/shared-utils':
+        specifier: workspace:*
+        version: link:../../packages/shared-utils
+      '@formflow/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
     devDependencies:
       typescript:
         specifier: ^5.8.2
@@ -213,9 +219,15 @@ importers:
 
   services/api:
     dependencies:
+      '@formflow/ai-extraction':
+        specifier: workspace:*
+        version: link:../ai-extraction
       '@formflow/form-schema':
         specifier: workspace:*
         version: link:../../packages/form-schema
+      '@formflow/ocr-engine':
+        specifier: workspace:*
+        version: link:../ocr-engine
       '@formflow/realtime':
         specifier: workspace:*
         version: link:../realtime

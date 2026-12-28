@@ -7,12 +7,14 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { StudentRecordsTable } from '../../components/records/StudentRecordsTable';
 import { DocumentPreviewModal } from '../../components/records/DocumentPreviewModal';
+import { runBatchOcrApi } from '../../services/ocr';
 
 export function BatchesPage() {
   const {
     batches,
     students,
     studentRecords,
+    settings,
     createBatch,
     renameBatch,
     deleteBatch,
@@ -20,7 +22,8 @@ export function BatchesPage() {
     attachDocumentToStudent,
     moveStudentsToBatch,
     deleteStudent,
-    queueBatchForOcr
+    queueBatchForOcr,
+    refreshFromApi
   } = useAppStore();
 
   const [newName, setNewName] = useState('');
@@ -102,8 +105,22 @@ export function BatchesPage() {
   };
 
   const handleProcessBatch = async (batchId: string) => {
-    const count = await queueBatchForOcr(batchId);
-    setStatusMessage(`Queued ${count} scanned student record(s) for OCR processing.`);
+    try {
+      const res = await runBatchOcrApi(batchId, {
+        ocrProvider: settings.ocrProvider,
+        aiProvider: settings.aiProvider,
+        institutionalConsentGranted: settings.institutionalConsent
+      });
+      await refreshFromApi();
+      const okCount = res.results.filter((r) => r.status === 'ok').length;
+      const errCount = res.results.length - okCount;
+      setStatusMessage(
+        `Batch OCR completed: ${okCount} succeeded${errCount > 0 ? `, ${errCount} failed` : ''}.`
+      );
+    } catch {
+      const count = await queueBatchForOcr(batchId);
+      setStatusMessage(`API offline — queued ${count} scanned record(s) locally for OCR.`);
+    }
   };
 
   const previewRecord = previewStudentId

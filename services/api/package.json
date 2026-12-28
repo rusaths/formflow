@@ -11,7 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@formflow/ai-extraction": "workspace:*",
     "@formflow/form-schema": "workspace:*",
+    "@formflow/ocr-engine": "workspace:*",
     "@formflow/realtime": "workspace:*",
     "@formflow/shared-types": "workspace:*",
     "@formflow/shared-utils": "workspace:*",

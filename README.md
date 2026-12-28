@@ -2,7 +2,7 @@
 
 **FormFlow** is an AI-powered student admission digitisation and data-entry automation system built for the Sri Lankan Ministry of Education's NEMIS/SIS portal (`https://sis.emis.moe.gov.lk/`).
 
-> **Current Status:** **Phase 3 — Mobile Scanner** completed.
+> **Current Status:** **Phase 8 — Testing and Refinement (All 8 Phases Complete)**.
 
 ---
 
@@ -80,6 +80,9 @@ formflow/
 - `POST /api/pairing/sessions`, `DELETE /api/pairing/sessions/:id` — Authenticated QR pairing sessions
 - `GET /api/network-info` — Local LAN IP discovery & relay URL info for mobile QR pairing
 - `WS /ws` — Authenticated WebSocket relay for chunked multi-page mobile-to-desktop image transfer
+- `GET /api/providers` — Lists configured OCR & AI provider adapters without exposing secrets
+- `POST /api/students/:id/ocr`, `GET /api/students/:id/ocr` — Runs the 8-stage OCR & AI extraction pipeline and retrieves preserved raw OCR output & diagnostics
+- `POST /api/batches/:id/ocr` — Runs OCR extraction across all scanned records in a batch
 - `POST /api/dev/seed-fixtures` — Seeds synthetic test fixture records (only when `ENABLE_DEV_FIXTURES=true`)
 
 ---
@@ -126,8 +129,19 @@ formflow/
 - [x] **Phase 1 — Project Foundation**: Monorepo, React/Vite/Tailwind web & mobile shells, shared packages, services scaffolds, Chrome MV3 extension + Side Panel shell, docs, and tests.
 - [x] **Phase 2 — Dashboard and Data Model**: Full 7-section `Student_Admission_Form_v5.pdf` Zod & TypeScript data model, IndexedDB + file-backed API persistence, student & batch CRUD, 7-section record editor with live validation, PDF/image document import & preview, JSON export.
 - [x] **Phase 3 — Mobile Scanner**: Rear-facing camera preview, manual & auto document capture, Sobel boundary detection, projective perspective correction, contrast enhancement, Laplacian blur detection, rotate/recapture/delete/replace, multi-page student grouping (Page 1, Page 2, extra pages), authenticated QR pairing, LAN & relay WebSocket transfer with reconnection and upload progress.
-- [ ] **Phase 4 — OCR and AI Extraction**: Preprocessing pipeline, handwriting OCR adapters, checkbox/table recognition, strict JSON extraction with null/review marking.
-- [ ] **Phase 5 — Review System**: Full editable student review interface with original OCR vs corrected values, confidence indicators, guardian & sibling editors.
-- [ ] **Phase 6 — Chrome Extension**: Live EMIS DOM detector, mapper, dependent dropdown state machine (`Province -> District -> DS -> GN`), controlled-component filler, post-fill verification.
-- [ ] **Phase 7 — Integration**: End-to-end mobile -> desktop -> extension sync and section-by-section application workflow.
-- [ ] **Phase 8 — Testing & Refinement**: OCR benchmarking with handwritten samples, E2E verification, reconnection resilience, deployment guide.
+- [x] **Phase 4 — OCR and AI Extraction**: 8-stage English-only OCR & AI extraction pipeline, Sinhala label stripping, checkbox detection, replaceable adapters (`local-stub`, `azure-document-intelligence`, `google-vision`, `local-rule`, `gemini`, `openai`), strict JSON schema preserving `ocrRawValue` vs `userCorrectedValue`, consent-gated cloud AI, inconsistency/duplicate detection, and raw OCR diagnostics panel. *(Live cloud OCR against real handwritten scanned images requires server-side Azure/Google credentials.)*
+- [x] **Phase 5 — Review System**: Dedicated `/students/:id` (`/review/:id`) review workspace with side-by-side zoomable scanned form viewer, field-level confidence badges (`High`, `Needs review`, `Unrecognised`), missing-required & uncertain highlights, OCR raw text display with Reset-to-OCR, radio/checkbox/dropdown controls, conditional `Other` inputs, exclusive Primary Guardian selection, Needs-Review-Only filter, Prev/Next student navigation with auto-save, and per-section confirmation statuses (`not_started` → `awaiting_review` → `ready_to_apply` / `needs_attention`).
+- [x] **Phase 6 — Chrome Extension**: Manifest V3 Side Panel & content-script engine scoped to `https://sis.emis.moe.gov.lk/*`, complete 5-section EMIS field mapping specs, controlled-component filling (text, textarea, date, select, custom ARIA dropdown, radio, checkbox), sequential dependent dropdown chains (`Province → District → DS → GN`, `Birth Province → Birth District → Birth DS`), manual mapping selector overrides, overwrite protection, post-fill verification, section-change observer, and strict never-auto-submit guard.
+- [x] **Phase 7 — Integration**: End-to-end mobile → API/WebSocket → OCR → desktop review → Chrome Extension Side Panel sync, automatic `processingStatus` progression (`partially_applied` / `completed`), per-student `EMIS Progress` bar in desktop tables, Side Panel batch filter, local cache fallback across refreshes, configurable API URL, Guardian 2 & Siblings reference view, and auto-follow EMIS section sync.
+- [x] **Phase 8 — Testing & Refinement**: Verified all 5 EMIS sections, both dependent dropdown chains (`Birth Province → Birth District → Birth DS` and `Province → District → DS → GN`), server-restart data persistence, WebSocket reconnection resilience, and added [docs/deployment.md](docs/deployment.md).
+
+---
+
+## Documentation
+
+- [Architecture Overview](docs/architecture.md)
+- [OCR Pipeline](docs/ocr-pipeline.md)
+- [EMIS Field Mapping](docs/field-mapping.md)
+- [Chrome Extension](docs/extension.md)
+- [Security & Privacy](docs/security.md)
+- [Deployment & Operations Guide](docs/deployment.md)

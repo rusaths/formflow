@@ -20,10 +20,39 @@ export interface StoredBatch {
   updatedAt: string;
 }
 
+export interface StoredOcrRun {
+  studentId: string;
+  ocrProviderId: string;
+  aiProviderId: string;
+  pages: Array<{
+    pageNumber: number;
+    rawText: string;
+    filteredLines: string[];
+    tokenCount: number;
+    checkboxCount: number;
+    diagnostics: string[];
+    processedAt: string;
+  }>;
+  stageTraces: Array<{
+    stage: string;
+    status: string;
+    durationMs: number;
+    detail: string;
+  }>;
+  warnings: Array<{
+    fieldPath: string;
+    reason: string;
+    severity: 'info' | 'warning' | 'error';
+  }>;
+  validationIssueCount: number;
+  completedAt: string;
+}
+
 interface PersistedDb {
   batches: StoredBatch[];
   students: StudentRecord[];
   activity: RealtimeActivityEvent[];
+  ocrRuns: Record<string, StoredOcrRun>;
 }
 
 export class FileDataStore {
@@ -36,7 +65,7 @@ export class FileDataStore {
     this.docsDir = path.join(resolved, 'documents');
     fs.mkdirSync(this.docsDir, { recursive: true });
     if (!fs.existsSync(this.dbPath)) {
-      this.writeDb({ batches: [], students: [], activity: [] });
+      this.writeDb({ batches: [], students: [], activity: [], ocrRuns: {} });
     }
   }
 
@@ -47,10 +76,11 @@ export class FileDataStore {
       return {
         batches: Array.isArray(parsed.batches) ? parsed.batches : [],
         students: Array.isArray(parsed.students) ? parsed.students : [],
-        activity: Array.isArray(parsed.activity) ? parsed.activity : []
+        activity: Array.isArray(parsed.activity) ? parsed.activity : [],
+        ocrRuns: parsed.ocrRuns && typeof parsed.ocrRuns === 'object' ? parsed.ocrRuns : {}
       };
     } catch {
-      return { batches: [], students: [], activity: [] };
+      return { batches: [], students: [], activity: [], ocrRuns: {} };
     }
   }
 
@@ -212,9 +242,26 @@ export class FileDataStore {
     if (!target) return false;
     this.deleteStudentDocFiles(target);
     db.students = db.students.filter((s) => s.id !== id);
+    delete db.ocrRuns[id];
     this.appendActivity(db, 'review', `Deleted student record ${id}`);
     this.writeDb(db);
     return true;
+  }
+
+  saveOcrRun(run: StoredOcrRun): void {
+    const db = this.readDb();
+    db.ocrRuns[run.studentId] = run;
+    this.appendActivity(
+      db,
+      'ocr',
+      `Completed 8-stage OCR & extraction for ${run.studentId} (${run.ocrProviderId}/${run.aiProviderId})`,
+      run.studentId
+    );
+    this.writeDb(db);
+  }
+
+  getOcrRun(studentId: string): StoredOcrRun | null {
+    return this.readDb().ocrRuns[studentId] ?? null;
   }
 
   moveStudentsToBatch(studentIds: string[], targetBatchId: string | null): number {

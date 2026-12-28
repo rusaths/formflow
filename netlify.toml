@@ -1,0 +1,40 @@
+[build]
+  command = "corepack enable && pnpm install --frozen-lockfile && pnpm --filter \"./packages/*\" build && pnpm --filter @formflow/ocr-engine build && pnpm --filter @formflow/ai-extraction build && pnpm --filter @formflow/web build"
+  publish = "apps/web/dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+  VITE_API_BASE_URL = ""
+  VITE_WS_URL = ""
+  VITE_DEPLOY_TARGET = "netlify"
+  VITE_APP_MODE = "production"
+
+[functions]
+  node_bundler = "esbuild"
+  included_files = ["packages/**", "services/**"]
+
+[[redirects]]
+  from = "/health"
+  to = "/.netlify/functions/api/health"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=()"
