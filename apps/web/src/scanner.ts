@@ -86,7 +86,7 @@ async function start() {
   if (!(await claimInvitation(config, user, invitation.sessionId))) {
     throw new Error('This code was already used or has expired.');
   }
-  const connected = await connectScanner({ config, user, invitation, peer: createPeer() });
+  const connected = await connectScanner({ config, user, invitation, peer: createPeer({ url: import.meta.env.VITE_TURN_URL, username: import.meta.env.VITE_TURN_USERNAME, credential: import.meta.env.VITE_TURN_CREDENTIAL }) });
   channel = connected;
   heartbeat(connected, () => {
     channel = undefined;

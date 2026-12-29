@@ -7,9 +7,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      react: path.resolve(__dirname, 'apps/web/node_modules/react'),
-      'react-dom': path.resolve(__dirname, 'apps/web/node_modules/react-dom'),
-      ws: path.resolve(__dirname, 'services/realtime/node_modules/ws')
+      react: path.resolve(__dirname, 'apps/extension/node_modules/react'),
+      'react-dom': path.resolve(__dirname, 'apps/extension/node_modules/react-dom')
     }
   },
   test: {

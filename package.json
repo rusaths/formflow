@@ -4,27 +4,20 @@
   "private": true,
   "description": "AI-powered handwritten student admission digitisation and Sri Lanka Ministry of Education NEMIS/SIS automation system.",
   "scripts": {
-    "dev:web": "corepack pnpm --filter @formflow/web dev",
-    "dev:api": "corepack pnpm --filter @formflow/api dev",
     "build": "corepack pnpm -r build",
     "build:packages": "corepack pnpm --filter \"./packages/*\" build",
     "build:web": "corepack pnpm --filter @formflow/web build",
     "build:extension": "corepack pnpm --filter @formflow/extension build",
     "typecheck": "corepack pnpm -r typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "dev:scanner": "corepack pnpm --filter @formflow/web dev"
   },
   "engines": {
     "node": ">=22.0.0",
     "pnpm": ">=9.0.0"
   },
-  "dependencies": {
-    "@neon/config": "^1.20.0",
-    "@neon/env": "^2.2.1",
-    "@netlify/blobs": "^8.1.2"
-  },
   "devDependencies": {
-    "@netlify/functions": "^3.0.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
     "@types/node": "^22.14.1",

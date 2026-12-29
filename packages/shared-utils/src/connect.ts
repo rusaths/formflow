@@ -6,7 +6,14 @@ const RTC: RTCConfiguration = { iceServers: [{ urls: 'stun:stun.l.google.com:193
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface PeerOptions { config: FirebaseConfig; user: SignedInUser; invitation: Invitation; peer: RTCPeerConnection }
-export const createPeer = () => new RTCPeerConnection(RTC);
+export interface TurnSettings { url?: string; username?: string; credential?: string }
+/** STUN always; a TURN relay too when all three settings are present. `url` may be a comma-separated list. */
+export function createPeer(turn: TurnSettings = {}): RTCPeerConnection {
+  const { url, username, credential } = turn;
+  if (!url || !username || !credential) return new RTCPeerConnection(RTC);
+  const urls = url.split(',').map((u) => u.trim());
+  return new RTCPeerConnection({ iceServers: [...RTC.iceServers!, { urls, username, credential }] });
+}
 
 async function until<T>(peer: RTCPeerConnection, read: () => Promise<T | null | undefined> | T | null | undefined, ms = 60_000): Promise<T> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) {

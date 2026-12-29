@@ -79,7 +79,7 @@ export function PairingView() {
     setStatus('connecting');
     setQr('');
     setLink('');
-    const peer = createPeer();
+    const peer = createPeer({ url: import.meta.env.VITE_TURN_URL, username: import.meta.env.VITE_TURN_USERNAME, credential: import.meta.env.VITE_TURN_CREDENTIAL });
     current.peer = peer;
     try {
       const channel = await connectDesktop({ config, user: current.user, invitation: current.invitation, peer });
