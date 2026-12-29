@@ -56,6 +56,7 @@ interface PersistedDb {
 }
 
 export class FileDataStore {
+  readonly kind = 'file' as const;
   private readonly dbPath: string;
   private readonly docsDir: string;
 

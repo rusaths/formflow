@@ -23,3 +23,8 @@ Thumbs.db
 uploads/
 scanned-forms/
 student-records/
+
+# FormFlow local data
+.data/
+**/.data/
+.neon

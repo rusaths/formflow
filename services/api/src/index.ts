@@ -10,14 +10,43 @@ import {
 import { listOcrProviderStatuses } from '@formflow/ocr-engine';
 import { listAiProviderStatuses } from '@formflow/ai-extraction';
 import { FileDataStore } from './store/fileStore';
+import { PostgresDataStore } from './store/postgresStore';
+import type { DataStore } from './store/types';
 import { executeStudentOcrPipeline } from './ocrRunner';
 import { seedLocalDevFixtures } from './fixtures/devFixtures';
+import {
+  applyCorsHeaders,
+  applySecurityHeaders,
+  isOriginAllowed,
+  resolveSecurityConfig,
+  sanitizeErrorCode,
+  verifyApiAuth,
+  type SecurityConfig
+} from './security';
 
-const PORT = Number(process.env.API_PORT ?? 4000);
-const HOST = process.env.API_HOST ?? '127.0.0.1';
-const WEB_ORIGIN = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
-const DATA_DIR = process.env.DATA_DIR ?? './.data';
+export interface ApiServerOptions {
+  dataDir?: string;
+  store?: DataStore;
+  security?: SecurityConfig;
+}
+
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
+
+function resolveServerPort(): number {
+  const raw = process.env.PORT ?? process.env.API_PORT ?? '4000';
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
+    return 4000;
+  }
+  return parsed;
+}
+
+function resolveServerHost(isProduction: boolean): string {
+  if (process.env.API_HOST && process.env.API_HOST.trim()) {
+    return process.env.API_HOST.trim();
+  }
+  return isProduction ? '0.0.0.0' : '127.0.0.1';
+}
 
 const createBatchSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -37,7 +66,7 @@ const uploadPageSchema = z.object({
 
 const createPairingSchema = z.object({
   desktopClientId: z.string().min(1).default('desktop-web'),
-  transportMode: z.enum(['lan', 'relay']).default('lan'),
+  transportMode: z.enum(['lan', 'relay']).default('relay'),
   batchId: z.string().nullable().optional()
 });
 
@@ -93,19 +122,51 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
-export function createApiServer(dataDir = DATA_DIR): http.Server {
-  const store = new FileDataStore(dataDir);
+function createConfiguredStore(dataDir: string, isProduction: boolean): DataStore | null {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (databaseUrl) {
+    return new PostgresDataStore({
+      connectionString: databaseUrl,
+      storeDocumentsInPostgres: process.env.PRIVATE_DOC_STORAGE_MODE !== 'external'
+    });
+  }
+  if (isProduction) {
+    // Never silently fall back to ephemeral local JSON files in production.
+    return null;
+  }
+  return new FileDataStore(dataDir);
+}
+
+export interface ApiServerRuntime {
+  server: http.Server;
+  shutdown: (signal?: string) => Promise<void>;
+}
+
+export function createApiServer(dataDirOrOptions?: string | ApiServerOptions): http.Server {
+  return createApiServerRuntime(dataDirOrOptions).server;
+}
+
+export function createApiServerRuntime(dataDirOrOptions?: string | ApiServerOptions): ApiServerRuntime {
+  const options: ApiServerOptions =
+    typeof dataDirOrOptions === 'string'
+      ? { dataDir: dataDirOrOptions }
+      : (dataDirOrOptions ?? {});
+
+  const security = options.security ?? resolveSecurityConfig();
+  const dataDir = options.dataDir ?? process.env.DATA_DIR ?? './.data';
+  const store: DataStore | null =
+    options.store !== undefined ? options.store : createConfiguredStore(dataDir, security.isProduction);
+
   const pairingRegistry = new PairingSessionRegistry();
 
   const server = http.createServer(async (req, res) => {
-    const origin = req.headers.origin;
-    if (origin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-    } else {
-      res.setHeader('Access-Control-Allow-Origin', WEB_ORIGIN);
+    applySecurityHeaders(res);
+
+    const originAllowed = applyCorsHeaders(req, res, security);
+    if (!originAllowed) {
+      sendJson(res, 403, { error: 'Origin not allowed' });
+      return;
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -117,22 +178,47 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
     const pathname = url.pathname;
 
     try {
+      // Public liveness probe (no secrets, no PII, no internal provider config)
       if (req.method === 'GET' && pathname === '/health') {
+        const dbStatus = !store
+          ? 'unconfigured'
+          : store.kind === 'postgres'
+            ? 'postgres'
+            : 'local-file';
         sendJson(res, 200, {
           service: 'formflow-api',
           status: 'ok',
-          ocrProvider: process.env.OCR_PROVIDER ?? 'local-stub',
-          aiProvider: process.env.AI_PROVIDER ?? 'local-rule',
-          devFixturesEnabled: process.env.ENABLE_DEV_FIXTURES === 'true',
+          database: dbStatus,
+          authConfigured: Boolean(security.authToken),
           timestamp: new Date().toISOString()
         });
         return;
       }
 
+      // Every /api/* endpoint requires authentication (fail-closed in production)
+      if (pathname.startsWith('/api/')) {
+        const auth = verifyApiAuth(req, security);
+        if (!auth.ok) {
+          sendJson(res, auth.status, { error: auth.message, code: auth.code });
+          return;
+        }
+      }
+
+      // Fail closed if production database is not configured
+      if (pathname.startsWith('/api/') && !store) {
+        sendJson(res, 503, {
+          error: 'Production database is not configured',
+          code: 'DATABASE_NOT_CONFIGURED'
+        });
+        return;
+      }
+
+      const activeStore = store!;
+
       if (req.method === 'GET' && pathname === '/api/network-info') {
         sendJson(res, 200, {
-          lanIps: getLocalLanAddresses(),
-          apiPort: PORT,
+          lanIps: security.isProduction ? [] : getLocalLanAddresses(),
+          apiPort: resolveServerPort(),
           publicWebUrl: process.env.PUBLIC_WEB_URL ?? null,
           publicWsUrl: process.env.PUBLIC_WS_URL ?? null
         });
@@ -148,7 +234,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
         const ttlSeconds = Number(process.env.PAIRING_TOKEN_TTL_SECONDS ?? 300);
         const session = pairingRegistry.createSession({
           desktopClientId: parsed.data.desktopClientId,
-          transportMode: parsed.data.transportMode,
+          transportMode: security.isProduction ? 'relay' : parsed.data.transportMode,
           batchId: parsed.data.batchId ?? null,
           ttlSeconds
         });
@@ -173,13 +259,13 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       }
 
       if (req.method === 'GET' && pathname === '/api/activity') {
-        sendJson(res, 200, { activity: store.listActivity() });
+        sendJson(res, 200, { activity: await activeStore.listActivity() });
         return;
       }
 
       // Batches
       if (req.method === 'GET' && pathname === '/api/batches') {
-        sendJson(res, 200, { batches: store.listBatches() });
+        sendJson(res, 200, { batches: await activeStore.listBatches() });
         return;
       }
 
@@ -189,7 +275,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           sendJson(res, 400, { error: 'Invalid batch payload' });
           return;
         }
-        const batch = store.createBatch(parsed.data.name, parsed.data.description);
+        const batch = await activeStore.createBatch(parsed.data.name, parsed.data.description);
         sendJson(res, 201, { batch });
         return;
       }
@@ -197,12 +283,13 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       const batchExportMatch = pathname.match(/^\/api\/batches\/([^/]+)\/export$/);
       if (req.method === 'GET' && batchExportMatch) {
         const batchId = batchExportMatch[1]!;
-        const batch = store.listBatches().find((b) => b.id === batchId);
+        const batches = await activeStore.listBatches();
+        const batch = batches.find((b) => b.id === batchId);
         if (!batch) {
           sendJson(res, 404, { error: 'Batch not found' });
           return;
         }
-        const students = store.listStudents(batchId);
+        const students = await activeStore.listStudents(batchId);
         sendJson(res, 200, { exportedAt: new Date().toISOString(), batch, students });
         return;
       }
@@ -216,7 +303,11 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
             sendJson(res, 400, { error: 'Invalid batch payload' });
             return;
           }
-          const updated = store.renameBatch(batchId, parsed.data.name, parsed.data.description);
+          const updated = await activeStore.renameBatch(
+            batchId,
+            parsed.data.name,
+            parsed.data.description
+          );
           if (!updated) {
             sendJson(res, 404, { error: 'Batch not found' });
             return;
@@ -226,7 +317,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
         }
         if (req.method === 'DELETE') {
           const deleteStudents = url.searchParams.get('deleteStudents') === 'true';
-          const ok = store.deleteBatch(batchId, deleteStudents);
+          const ok = await activeStore.deleteBatch(batchId, deleteStudents);
           sendJson(res, ok ? 200 : 404, ok ? { deleted: true } : { error: 'Batch not found' });
           return;
         }
@@ -235,14 +326,14 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       // Students
       if (req.method === 'GET' && pathname === '/api/students') {
         const batchId = url.searchParams.get('batchId') ?? undefined;
-        sendJson(res, 200, { students: store.listStudents(batchId) });
+        sendJson(res, 200, { students: await activeStore.listStudents(batchId) });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/students') {
         const body = (await readJsonBody(req)) as Record<string, unknown>;
         const batchId = typeof body.batchId === 'string' ? body.batchId : null;
-        const student = store.createStudent({ batchId });
+        const student = await activeStore.createStudent({ batchId });
         sendJson(res, 201, { student });
         return;
       }
@@ -253,7 +344,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           sendJson(res, 400, { error: 'Invalid move-batch payload' });
           return;
         }
-        const movedCount = store.moveStudentsToBatch(
+        const movedCount = await activeStore.moveStudentsToBatch(
           parsed.data.studentIds,
           parsed.data.targetBatchId
         );
@@ -263,7 +354,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       const pageContentMatch = pathname.match(/^\/api\/students\/([^/]+)\/pages\/([^/]+)\/content$/);
       if (req.method === 'GET' && pageContentMatch) {
-        const content = store.readPageContent(pageContentMatch[1]!, pageContentMatch[2]!);
+        const content = await activeStore.readPageContent(pageContentMatch[1]!, pageContentMatch[2]!);
         if (!content) {
           sendJson(res, 404, { error: 'Document page not found' });
           return;
@@ -278,7 +369,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
 
       const pageMatch = pathname.match(/^\/api\/students\/([^/]+)\/pages\/([^/]+)$/);
       if (req.method === 'DELETE' && pageMatch) {
-        const ok = store.deletePage(pageMatch[1]!, pageMatch[2]!);
+        const ok = await activeStore.deletePage(pageMatch[1]!, pageMatch[2]!);
         sendJson(res, ok ? 200 : 404, ok ? { deleted: true } : { error: 'Page not found' });
         return;
       }
@@ -290,7 +381,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           sendJson(res, 400, { error: 'Invalid document payload' });
           return;
         }
-        const page = store.attachPage(
+        const page = await activeStore.attachPage(
           pagesUploadMatch[1]!,
           parsed.data.mimeType,
           parsed.data.base64Data,
@@ -308,7 +399,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       if (studentMatch) {
         const studentId = studentMatch[1]!;
         if (req.method === 'GET') {
-          const student = store.getStudent(studentId);
+          const student = await activeStore.getStudent(studentId);
           if (!student) {
             sendJson(res, 404, { error: 'Student not found' });
             return;
@@ -339,7 +430,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
               patch.processingStatus = 'verified';
             }
           }
-          const updated = store.updateStudent(studentId, patch);
+          const updated = await activeStore.updateStudent(studentId, patch);
           if (!updated) {
             sendJson(res, 404, { error: 'Student not found' });
             return;
@@ -348,7 +439,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           return;
         }
         if (req.method === 'DELETE') {
-          const ok = store.deleteStudent(studentId);
+          const ok = await activeStore.deleteStudent(studentId);
           sendJson(res, ok ? 200 : 404, ok ? { deleted: true } : { error: 'Student not found' });
           return;
         }
@@ -369,7 +460,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       if (studentOcrMatch) {
         const studentId = studentOcrMatch[1]!;
         if (req.method === 'GET') {
-          const ocrRun = store.getOcrRun(studentId);
+          const ocrRun = await activeStore.getOcrRun(studentId);
           if (!ocrRun) {
             sendJson(res, 404, { error: 'No OCR results found for this student' });
             return;
@@ -383,7 +474,7 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
             sendJson(res, 400, { error: 'Invalid OCR request options' });
             return;
           }
-          const result = await executeStudentOcrPipeline(store, studentId, parsed.data);
+          const result = await executeStudentOcrPipeline(activeStore, studentId, parsed.data);
           sendJson(res, 200, result);
           return;
         }
@@ -397,17 +488,19 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
           sendJson(res, 400, { error: 'Invalid batch OCR options' });
           return;
         }
-        const candidates = store.listStudents(batchId).filter((s) => s.pages.length > 0);
+        const candidates = (await activeStore.listStudents(batchId)).filter(
+          (s) => s.pages.length > 0
+        );
         const processed: Array<{ studentId: string; status: 'ok' | 'error'; message?: string }> = [];
         for (const s of candidates) {
           try {
-            await executeStudentOcrPipeline(store, s.id, parsed.data);
+            await executeStudentOcrPipeline(activeStore, s.id, parsed.data);
             processed.push({ studentId: s.id, status: 'ok' });
           } catch (err) {
             processed.push({
               studentId: s.id,
               status: 'error',
-              message: err instanceof Error ? err.message : 'OCR failed'
+              message: sanitizeErrorCode(err)
             });
           }
         }
@@ -416,18 +509,18 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
       }
 
       if (req.method === 'POST' && pathname === '/api/dev/seed-fixtures') {
-        if (process.env.ENABLE_DEV_FIXTURES !== 'true') {
+        if (!security.devFixturesAllowed || !(activeStore instanceof FileDataStore)) {
           sendJson(res, 403, { error: 'Dev fixtures are disabled' });
           return;
         }
-        const seeded = seedLocalDevFixtures(store);
+        const seeded = seedLocalDevFixtures(activeStore);
         sendJson(res, 201, seeded);
         return;
       }
 
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
-      const code = err instanceof Error ? err.message : 'INTERNAL_ERROR';
+      const code = sanitizeErrorCode(err);
       if (code === 'STUDENT_NOT_FOUND') {
         sendJson(res, 404, { error: 'Student not found' });
         return;
@@ -436,8 +529,8 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
         sendJson(res, 400, { error: 'Attach at least one scanned page before running OCR' });
         return;
       }
-      if (code.startsWith('CONSENT_REQUIRED:')) {
-        sendJson(res, 403, { error: code });
+      if (code === 'CONSENT_REQUIRED') {
+        sendJson(res, 403, { error: 'Institutional AI consent is required', code });
         return;
       }
       if (code === 'PAYLOAD_TOO_LARGE') {
@@ -448,36 +541,74 @@ export function createApiServer(dataDir = DATA_DIR): http.Server {
         sendJson(res, 400, { error: 'Malformed JSON body' });
         return;
       }
+      if (code === 'DATABASE_NOT_CONFIGURED' || code === 'DATABASE_UNAVAILABLE') {
+        console.error('[formflow-api] database error:', code);
+        sendJson(res, 503, { error: 'Database service unavailable', code });
+        return;
+      }
+      if (code === 'STORAGE_NOT_CONFIGURED') {
+        sendJson(res, 503, { error: 'Private document storage is not configured', code });
+        return;
+      }
+      // Log only sanitized error code — never student data or secrets
       console.error('[formflow-api] request error:', code);
       sendJson(res, 500, { error: 'Internal server error' });
     }
   });
 
-  attachRealtimeWebSocket(server, pairingRegistry, (input) => {
-    let student = input.studentGroupId.startsWith('stu_')
-      ? store.getStudent(input.studentGroupId)
-      : null;
-    if (!student) {
-      student = store.createStudent({ batchId: input.batchId });
+  const wss = attachRealtimeWebSocket(
+    server,
+    pairingRegistry,
+    async (input) => {
+      if (!store) {
+        throw new Error('DATABASE_NOT_CONFIGURED');
+      }
+      let student = input.studentGroupId.startsWith('stu_')
+        ? await store.getStudent(input.studentGroupId)
+        : null;
+      if (!student) {
+        student = await store.createStudent({ batchId: input.batchId });
+      }
+      const page = await store.attachPage(
+        student.id,
+        input.mimeType,
+        input.base64Data,
+        input.pageNumber,
+        input.blurScore
+      );
+      if (!page) {
+        throw new Error('FAILED_TO_PERSIST_SCANNED_PAGE');
+      }
+      return {
+        studentId: student.id,
+        pageId: page.id,
+        pageNumber: page.pageNumber
+      };
+    },
+    {
+      isOriginAllowed: (origin) => isOriginAllowed(origin, security)
     }
-    const page = store.attachPage(
-      student.id,
-      input.mimeType,
-      input.base64Data,
-      input.pageNumber,
-      input.blurScore
-    );
-    if (!page) {
-      throw new Error('FAILED_TO_PERSIST_SCANNED_PAGE');
-    }
-    return {
-      studentId: student.id,
-      pageId: page.id,
-      pageNumber: page.pageNumber
-    };
-  });
+  );
 
-  return server;
+  let closing = false;
+  const shutdown = async (signal = 'SIGTERM'): Promise<void> => {
+    if (closing) return;
+    closing = true;
+    console.log(`[formflow-api] shutting down on ${signal}`);
+    await new Promise<void>((resolve) => {
+      for (const client of wss.clients) {
+        client.close(1001, 'Server shutting down');
+      }
+      wss.close(() => {
+        server.close(() => resolve());
+      });
+    });
+    if (store?.close) {
+      await store.close();
+    }
+  };
+
+  return { server, shutdown };
 }
 
 const isEntryPoint =
@@ -487,8 +618,46 @@ const isEntryPoint =
   import.meta.url === pathToFileURL(process.argv[1]!).href;
 
 if (isEntryPoint) {
-  const server = createApiServer();
-  server.listen(PORT, HOST, () => {
-    console.log(`[formflow-api] listening on http://${HOST}:${PORT}`);
+  const security = resolveSecurityConfig();
+  const port = resolveServerPort();
+  const host = resolveServerHost(security.isProduction);
+  const { server, shutdown } = createApiServerRuntime({ security });
+
+  if (security.isProduction && !security.authToken) {
+    console.error('[formflow-api] WARNING: API_AUTH_TOKEN is missing; all /api/* routes will fail closed (503).');
+  }
+  if (security.isProduction && !process.env.DATABASE_URL?.trim()) {
+    console.error('[formflow-api] WARNING: DATABASE_URL is missing; all /api/* routes will fail closed (503).');
+  }
+
+  server.on('error', (err) => {
+    console.error('[formflow-api] startup error:', sanitizeErrorCode(err));
+    process.exit(1);
   });
+
+  server.listen(port, host, () => {
+    console.log(
+      `[formflow-api] listening on http://${host}:${port} (env=${security.isProduction ? 'production' : 'development'})`
+    );
+  });
+
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      const forceTimer = setTimeout(() => {
+        console.error('[formflow-api] forced exit after shutdown timeout');
+        process.exit(1);
+      }, 10_000);
+      forceTimer.unref();
+
+      void shutdown(signal)
+        .then(() => {
+          clearTimeout(forceTimer);
+          process.exit(0);
+        })
+        .catch(() => {
+          clearTimeout(forceTimer);
+          process.exit(1);
+        });
+    });
+  }
 }

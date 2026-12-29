@@ -11,6 +11,8 @@ await build({
   format: 'esm',
   platform: 'node',
   target: 'node22',
+  // pg is loaded dynamically at runtime when DATABASE_URL is configured
+  external: ['pg'],
   outfile: path.join(rootDir, 'dist/index.js'),
   banner: {
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);"

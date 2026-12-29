@@ -9,7 +9,8 @@ import {
 } from '@formflow/ai-extraction';
 import type { FieldValueWithMeta } from '@formflow/shared-types';
 import type { StudentAdmissionForm, StudentRecord } from '@formflow/form-schema';
-import type { FileDataStore, StoredOcrRun } from './store/fileStore';
+import type { StoredOcrRun } from './store/fileStore';
+import type { DataStore } from './store/types';
 
 function isFieldMeta(val: unknown): val is FieldValueWithMeta<unknown> {
   return (
@@ -66,11 +67,11 @@ export interface RunOcrOptions {
 }
 
 export async function executeStudentOcrPipeline(
-  store: FileDataStore,
+  store: DataStore,
   studentId: string,
   options: RunOcrOptions = {}
 ): Promise<{ student: StudentRecord; ocrRun: StoredOcrRun }> {
-  const existing = store.getStudent(studentId);
+  const existing = await store.getStudent(studentId);
   if (!existing) {
     throw new Error('STUDENT_NOT_FOUND');
   }
@@ -80,7 +81,7 @@ export async function executeStudentOcrPipeline(
 
   const pageInputs: OcrPageInput[] = [];
   for (const page of existing.pages) {
-    const content = store.readPageContent(studentId, page.id);
+    const content = await store.readPageContent(studentId, page.id);
     if (!content) continue;
     pageInputs.push({
       pageNumber: page.pageNumber,
@@ -93,7 +94,7 @@ export async function executeStudentOcrPipeline(
     throw new Error('PAGE_FILES_MISSING');
   }
 
-  store.updateStudent(studentId, { processingStatus: 'ocr_processing' });
+  await store.updateStudent(studentId, { processingStatus: 'ocr_processing' });
 
   try {
     const ocrAdapter = createOcrAdapter(options.ocrProvider);
@@ -113,7 +114,7 @@ export async function executeStudentOcrPipeline(
       extraction.form
     );
 
-    const updatedStudent = store.updateStudent(studentId, {
+    const updatedStudent = await store.updateStudent(studentId, {
       form: mergedForm,
       processingStatus: 'awaiting_review',
       sectionStatuses: {
@@ -144,14 +145,14 @@ export async function executeStudentOcrPipeline(
       completedAt: new Date().toISOString()
     };
 
-    store.saveOcrRun(ocrRun);
+    await store.saveOcrRun(ocrRun);
 
     return {
       student: updatedStudent!,
       ocrRun
     };
   } catch (err) {
-    store.updateStudent(studentId, { processingStatus: 'error' });
+    await store.updateStudent(studentId, { processingStatus: 'error' });
     throw err;
   }
 }

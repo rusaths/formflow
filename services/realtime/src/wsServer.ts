@@ -16,7 +16,12 @@ export type PagePersister = (input: {
   mimeType: 'image/jpeg' | 'image/png' | 'application/pdf';
   base64Data: string;
   blurScore?: number;
-}) => PersistedTransferResult;
+}) => PersistedTransferResult | Promise<PersistedTransferResult>;
+
+export interface RealtimeServerOptions {
+  /** Optional origin allowlist predicate checked during the HTTP upgrade handshake. */
+  isOriginAllowed?: (origin: string | undefined) => boolean;
+}
 
 interface AuthenticatedClient {
   role: 'desktop' | 'mobile';
@@ -36,16 +41,36 @@ interface PendingTransfer {
   blurScore?: number;
 }
 
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
+const MAX_CHUNKS_PER_TRANSFER = 1024;
+const MAX_TRANSFER_ID_LENGTH = 128;
+
 function sendMsg(ws: WebSocket, msg: PairingProtocolMessage): void {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(msg));
   }
 }
 
+function isValidProtocolEnvelope(value: unknown): value is PairingProtocolMessage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.type === 'string' &&
+    obj.type.length > 0 &&
+    typeof obj.sessionId === 'string' &&
+    Boolean(obj.payload) &&
+    typeof obj.payload === 'object' &&
+    !Array.isArray(obj.payload)
+  );
+}
+
 export function attachRealtimeWebSocket(
   server: http.Server,
   registry: PairingSessionRegistry,
-  persistPage: PagePersister
+  persistPage: PagePersister,
+  options: RealtimeServerOptions = {}
 ): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 10 * 1024 * 1024 });
   const clientsBySession = new Map<
@@ -58,6 +83,12 @@ export function attachRealtimeWebSocket(
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`);
     if (url.pathname !== '/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    if (options.isOriginAllowed && !options.isOriginAllowed(request.headers.origin)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
@@ -82,9 +113,9 @@ export function attachRealtimeWebSocket(
     }, 10000);
 
     ws.on('message', (raw: RawData) => {
-      let msg: PairingProtocolMessage;
+      let parsed: unknown;
       try {
-        msg = JSON.parse(raw.toString('utf-8')) as PairingProtocolMessage;
+        parsed = JSON.parse(raw.toString('utf-8')) as unknown;
       } catch {
         sendMsg(ws, {
           type: 'error',
@@ -95,9 +126,21 @@ export function attachRealtimeWebSocket(
         return;
       }
 
+      if (!isValidProtocolEnvelope(parsed)) {
+        sendMsg(ws, {
+          type: 'error',
+          sessionId: client?.sessionId ?? '',
+          timestamp: new Date().toISOString(),
+          payload: { code: 'INVALID_MESSAGE', message: 'Invalid WebSocket message structure' }
+        });
+        return;
+      }
+
+      const msg = parsed;
+
       if (!client) {
         if (msg.type === 'auth.desktop') {
-          const secret = String(msg.payload.desktopSecret ?? '');
+          const secret = typeof msg.payload.desktopSecret === 'string' ? msg.payload.desktopSecret : '';
           const session = registry.verifyDesktop(msg.sessionId, secret);
           if (!session) {
             sendMsg(ws, {
@@ -128,8 +171,11 @@ export function attachRealtimeWebSocket(
         }
 
         if (msg.type === 'auth.mobile') {
-          const token = String(msg.payload.pairingToken ?? '');
-          const deviceLabel = String(msg.payload.deviceLabel ?? 'Mobile Camera');
+          const token = typeof msg.payload.pairingToken === 'string' ? msg.payload.pairingToken : '';
+          const deviceLabel =
+            typeof msg.payload.deviceLabel === 'string'
+              ? msg.payload.deviceLabel.slice(0, 80)
+              : 'Mobile Camera';
           const session = registry.verifyMobile(msg.sessionId, token, deviceLabel);
           if (!session) {
             sendMsg(ws, {
@@ -175,7 +221,7 @@ export function attachRealtimeWebSocket(
         // Reject any unauthenticated non-auth operation
         sendMsg(ws, {
           type: 'auth.error',
-          sessionId: msg.sessionId ?? '',
+          sessionId: msg.sessionId,
           timestamp: new Date().toISOString(),
           payload: { code: 'UNAUTHENTICATED', message: 'Authenticate before sending data' }
         });
@@ -222,16 +268,38 @@ export function attachRealtimeWebSocket(
       }
 
       if (client.role === 'mobile' && msg.type === 'page.transfer.start') {
-        const transferId = String(msg.payload.transferId ?? '');
-        const totalChunks = Math.max(1, Number(msg.payload.totalChunks ?? 1));
-        const studentGroupId = String(msg.payload.studentGroupId ?? 'default');
-        const mimeType = (msg.payload.mimeType as PendingTransfer['mimeType']) ?? 'image/jpeg';
-        const pageNumber = Math.max(1, Number(msg.payload.pageNumber ?? 1));
-        const totalPages = Math.max(pageNumber, Number(msg.payload.totalPages ?? pageNumber));
+        const transferId = typeof msg.payload.transferId === 'string' ? msg.payload.transferId.trim() : '';
+        const rawChunks = Number(msg.payload.totalChunks ?? 1);
+        const mimeType = String(msg.payload.mimeType ?? 'image/jpeg');
+        if (
+          !transferId ||
+          transferId.length > MAX_TRANSFER_ID_LENGTH ||
+          !Number.isInteger(rawChunks) ||
+          rawChunks < 1 ||
+          rawChunks > MAX_CHUNKS_PER_TRANSFER ||
+          !ALLOWED_MIME_TYPES.has(mimeType)
+        ) {
+          sendMsg(ws, {
+            type: 'error',
+            sessionId: client.sessionId,
+            timestamp: new Date().toISOString(),
+            payload: { code: 'INVALID_TRANSFER', message: 'Invalid transfer parameters' }
+          });
+          return;
+        }
+
+        const studentGroupId =
+          typeof msg.payload.studentGroupId === 'string' && msg.payload.studentGroupId.trim()
+            ? msg.payload.studentGroupId.trim().slice(0, 128)
+            : 'default';
+        const pageNumber = Math.max(1, Math.floor(Number(msg.payload.pageNumber ?? 1)) || 1);
+        const totalPages = Math.max(pageNumber, Math.floor(Number(msg.payload.totalPages ?? pageNumber)) || pageNumber);
         const batchId =
           typeof msg.payload.batchId === 'string' ? msg.payload.batchId : session.batchId;
         const blurScore =
-          typeof msg.payload.blurScore === 'number' ? msg.payload.blurScore : undefined;
+          typeof msg.payload.blurScore === 'number' && Number.isFinite(msg.payload.blurScore)
+            ? msg.payload.blurScore
+            : undefined;
 
         pendingTransfers.set(transferId, {
           sessionId: client.sessionId,
@@ -239,9 +307,9 @@ export function attachRealtimeWebSocket(
           batchId,
           pageNumber,
           totalPages,
-          mimeType,
-          totalChunks,
-          chunks: new Array<string>(totalChunks).fill(''),
+          mimeType: mimeType as PendingTransfer['mimeType'],
+          totalChunks: rawChunks,
+          chunks: new Array<string>(rawChunks).fill(''),
           blurScore
         });
 
@@ -263,12 +331,12 @@ export function attachRealtimeWebSocket(
       }
 
       if (client.role === 'mobile' && msg.type === 'page.transfer.chunk') {
-        const transferId = String(msg.payload.transferId ?? '');
+        const transferId = typeof msg.payload.transferId === 'string' ? msg.payload.transferId : '';
         const chunkIndex = Number(msg.payload.chunkIndex ?? -1);
-        const data = String(msg.payload.data ?? '');
+        const data = typeof msg.payload.data === 'string' ? msg.payload.data : '';
         const transfer = pendingTransfers.get(transferId);
         if (!transfer || transfer.sessionId !== client.sessionId) return;
-        if (chunkIndex < 0 || chunkIndex >= transfer.totalChunks) return;
+        if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= transfer.totalChunks) return;
 
         transfer.chunks[chunkIndex] = data;
         const receivedCount = transfer.chunks.filter((c) => c.length > 0).length;
@@ -292,54 +360,72 @@ export function attachRealtimeWebSocket(
       }
 
       if (client.role === 'mobile' && msg.type === 'page.transfer.complete') {
-        const transferId = String(msg.payload.transferId ?? '');
+        const transferId = typeof msg.payload.transferId === 'string' ? msg.payload.transferId : '';
         const transfer = pendingTransfers.get(transferId);
         if (!transfer || transfer.sessionId !== client.sessionId) return;
         pendingTransfers.delete(transferId);
 
+        const activeClient = client;
         const fullBase64 = transfer.chunks.join('');
-        const groupKey = `${client.sessionId}:${transfer.studentGroupId}`;
+        const groupKey = `${activeClient.sessionId}:${transfer.studentGroupId}`;
         const existingStudentId = groupToStudentId.get(groupKey);
-        const persisted = persistPage({
-          sessionId: client.sessionId,
-          studentGroupId: existingStudentId ?? transfer.studentGroupId,
-          batchId: transfer.batchId,
-          pageNumber: transfer.pageNumber,
-          mimeType: transfer.mimeType,
-          base64Data: fullBase64,
-          blurScore: transfer.blurScore
-        });
-        groupToStudentId.set(groupKey, persisted.studentId);
 
-        sendMsg(ws, {
-          type: 'page.transfer.ack',
-          sessionId: client.sessionId,
-          timestamp: new Date().toISOString(),
-          payload: {
-            transferId,
-            studentGroupId: transfer.studentGroupId,
-            studentId: persisted.studentId,
-            pageId: persisted.pageId,
-            pageNumber: persisted.pageNumber
-          }
-        });
+        void Promise.resolve(
+          persistPage({
+            sessionId: activeClient.sessionId,
+            studentGroupId: existingStudentId ?? transfer.studentGroupId,
+            batchId: transfer.batchId,
+            pageNumber: transfer.pageNumber,
+            mimeType: transfer.mimeType,
+            base64Data: fullBase64,
+            blurScore: transfer.blurScore
+          })
+        )
+          .then((persisted) => {
+            groupToStudentId.set(groupKey, persisted.studentId);
 
-        if (room?.desktop) {
-          sendMsg(room.desktop.ws, {
-            type: 'page.transfer.complete',
-            sessionId: client.sessionId,
-            timestamp: new Date().toISOString(),
-            payload: {
-              transferId,
-              studentGroupId: transfer.studentGroupId,
-              studentId: persisted.studentId,
-              pageId: persisted.pageId,
-              pageNumber: persisted.pageNumber,
-              totalPages: transfer.totalPages,
-              blurScore: transfer.blurScore ?? null
+            sendMsg(ws, {
+              type: 'page.transfer.ack',
+              sessionId: activeClient.sessionId,
+              timestamp: new Date().toISOString(),
+              payload: {
+                transferId,
+                studentGroupId: transfer.studentGroupId,
+                studentId: persisted.studentId,
+                pageId: persisted.pageId,
+                pageNumber: persisted.pageNumber
+              }
+            });
+
+            if (room?.desktop) {
+              sendMsg(room.desktop.ws, {
+                type: 'page.transfer.complete',
+                sessionId: activeClient.sessionId,
+                timestamp: new Date().toISOString(),
+                payload: {
+                  transferId,
+                  studentGroupId: transfer.studentGroupId,
+                  studentId: persisted.studentId,
+                  pageId: persisted.pageId,
+                  pageNumber: persisted.pageNumber,
+                  totalPages: transfer.totalPages,
+                  blurScore: transfer.blurScore ?? null
+                }
+              });
             }
+          })
+          .catch(() => {
+            sendMsg(ws, {
+              type: 'error',
+              sessionId: activeClient.sessionId,
+              timestamp: new Date().toISOString(),
+              payload: {
+                code: 'PERSIST_FAILED',
+                transferId,
+                message: 'Failed to persist scanned page'
+              }
+            });
           });
-        }
       }
     });
 
