@@ -13,10 +13,12 @@ import { StudentSelector } from './components/StudentSelector';
 import { SectionView } from './sections/SectionView';
 import { extractFlatSectionValues, updateFormFieldValue } from './sectionHelpers';
 import { getLocalExtensionState, setLocalExtensionState } from '../storage';
+import { readAll, mergeRecords } from '../storage/database';
+import { toStudents, saveStudent } from './localRecords';
 
 const DEFAULT_API_BASE = 'http://localhost:4000';
 const OVERRIDES_KEY = 'formflow_manual_mapping_overrides';
-const CACHE_KEY = 'formflow_extension_cache_v1';
+const CACHE_KEY = 'formflow_extension_cache_v2' // v1 may hold old records; left untouched;
 
 interface ExtensionCacheState {
   apiBaseUrl: string;
@@ -71,39 +73,22 @@ export function SidePanel() {
         sectionIndex: patch.sectionIndex ?? sectionIndex,
         autoFollowSection: patch.autoFollowSection ?? autoFollowSection
       };
-      void setLocalExtensionState(CACHE_KEY, cache);
+      void setLocalExtensionState(CACHE_KEY, { ...cache, students: [], batches: [] });
     },
     [apiBaseUrl, students, batches, selectedBatchId, currentStudent, sectionIndex, autoFollowSection]
   );
 
-  const loadWorkspaceRecords = useCallback(
-    async (baseUrl = apiBaseUrl) => {
-      try {
-        const [sRes, bRes] = await Promise.all([
-          fetch(`${baseUrl}/api/students`),
-          fetch(`${baseUrl}/api/batches`)
-        ]);
-        if (!sRes.ok) throw new Error('API unavailable');
-        const sData = (await sRes.json()) as { students: StudentRecord[] };
-        const bData = bRes.ok ? ((await bRes.json()) as { batches: BatchSummary[] }) : { batches: [] };
-        setStudents(sData.students ?? []);
-        setBatches(bData.batches ?? []);
-        setApiConnected(true);
-        void setLocalExtensionState(CACHE_KEY, {
-          apiBaseUrl: baseUrl,
-          students: sData.students ?? [],
-          batches: bData.batches ?? [],
-          selectedBatchId,
-          selectedStudentId: currentStudent?.id ?? null,
-          sectionIndex,
-          autoFollowSection
-        } satisfies ExtensionCacheState);
-      } catch {
-        setApiConnected(false);
-      }
-    },
-    [apiBaseUrl, selectedBatchId, currentStudent?.id, sectionIndex, autoFollowSection]
-  );
+  const loadWorkspaceRecords = useCallback(async (_baseUrl?: string) => {
+    try {
+      const records = await readAll();
+      setStudents(toStudents(records.students));
+      setBatches(records.batches as unknown as BatchSummary[]);
+      setApiConnected(true);
+    } catch {
+      setApiConnected(false);
+      setFeedback({ tone: 'warning', text: 'Could not read local records.' });
+    }
+  }, []);
 
   // Hydrate cached state on open, then refresh from live API
   useEffect(() => {
@@ -114,8 +99,6 @@ export function SidePanel() {
       const targetUrl = cached?.apiBaseUrl || DEFAULT_API_BASE;
       if (cached) {
         setApiBaseUrl(targetUrl);
-        setStudents(cached.students ?? []);
-        setBatches(cached.batches ?? []);
         setSelectedBatchId(cached.selectedBatchId ?? '');
         setSectionIndex(cached.sectionIndex ?? 0);
         setAutoFollowSection(cached.autoFollowSection ?? true);
@@ -156,7 +139,9 @@ export function SidePanel() {
       s.id === currentStudent.id ? { ...s, form: updatedForm } : s
     );
     setStudents(nextStudents);
-    persistCache({ students: nextStudents });
+    void saveStudent({ ...currentStudent, form: updatedForm }, mergeRecords).catch(() =>
+      setFeedback({ tone: 'warning', text: 'Could not save the change.' })
+    );
   };
 
   const handleOverrideChange = (fieldKey: string, selector: string) => {
@@ -175,25 +160,13 @@ export function SidePanel() {
     const nextStatuses = overrideStatus
       ? { ...currentStudent.sectionStatuses, [currentSection.id]: overrideStatus }
       : currentStudent.sectionStatuses;
-    const payload = {
-      form: currentStudent.form,
-      sectionStatuses: nextStatuses
-    };
-
+    const updated = { ...currentStudent, sectionStatuses: nextStatuses };
     try {
-      const res = await fetch(`${apiBaseUrl}/api/students/${currentStudent.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) throw new Error('Save failed');
-      const data = (await res.json()) as { student: StudentRecord };
-      const nextStudents = students.map((s) => (s.id === data.student.id ? data.student : s));
-      setStudents(nextStudents);
-      persistCache({ students: nextStudents });
-      setFeedback({ tone: 'success', text: 'Synced corrections to FormFlow Desktop.' });
+      await saveStudent(updated, mergeRecords);
+      setStudents(students.map((s) => (s.id === updated.id ? updated : s)));
+      setFeedback({ tone: 'success', text: 'Saved on this computer.' });
     } catch {
-      setFeedback({ tone: 'warning', text: 'Offline — changes cached locally until Desktop reconnects.' });
+      setFeedback({ tone: 'warning', text: 'Could not save. Try again before leaving.' });
     }
   };
 
