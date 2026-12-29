@@ -28,3 +28,16 @@ student-records/
 .data/
 **/.data/
 .neon
+
+# Credentials
+*.pem
+*.key
+*serviceAccount*.json
+*service-account*.json
+
+# Exports and backups that may hold student data
+formflow-export*
+*.formflow-backup
+.netlify/
+*.tsbuildinfo
+migration-logs/

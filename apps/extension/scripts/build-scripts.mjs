@@ -1,3 +1,4 @@
+import './copy-ocr.mjs';
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';

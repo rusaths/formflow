@@ -1,4 +1,4 @@
-import { ShieldCheck, Globe, RefreshCw } from 'lucide-react';
+import { ShieldCheck, Globe, RefreshCw, LayoutDashboard } from 'lucide-react';
 import type { EmisTabStatus } from '../hooks/useEmisTabStatus';
 
 export function Header({
@@ -31,8 +31,16 @@ export function Header({
             }`}
           >
             <ShieldCheck className="w-3 h-3" />
-            {apiConnected ? 'Desktop Connected' : 'Offline Mode'}
+            {apiConnected ? 'Saved on this computer' : 'Storage unavailable'}
           </span>
+          <button
+            type="button"
+            onClick={() => void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') })}
+            title="Open dashboard"
+            className="p-1 rounded bg-forest-900 hover:bg-forest-800 text-emerald-200 cursor-pointer"
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={onRefresh}

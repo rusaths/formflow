@@ -46,3 +46,7 @@ export function redactForLog(value: string | null | undefined): string {
   }
   return `${value.slice(0, 2)}***${value.slice(-2)}`;
 }
+
+export * from './pairing';
+export * from './transfer';
+export * from './connect';
