@@ -1,0 +1,20 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "pairings": {
+      "$id": {
+        ".read": "auth != null && (data.child('owner').val() === auth.uid || data.child('scanner').val() === auth.uid)",
+        ".write": "auth != null && $id.length === 32 && ((!data.exists() && newData.child('owner').val() === auth.uid) || (data.child('owner').val() === auth.uid && !newData.exists()))",
+        ".validate": "newData.hasChildren(['owner', 'createdAt'])",
+        "owner": { ".validate": "newData.isString()" },
+        "createdAt": { ".validate": "newData.val() === now" },
+        "scanner": {
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid && root.child('pairings').child($id).child('owner').exists() && root.child('pairings').child($id).child('owner').val() !== auth.uid && root.child('pairings').child($id).child('createdAt').val() + 300000 > now",
+          ".validate": "newData.isString()"
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
