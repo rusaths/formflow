@@ -52,7 +52,7 @@ export function StudentSelector({
             <Users className="w-3 h-3 text-forest-800" />
             {current
               ? `Record ${currentIndex + 1} of ${students.length} · ${admNo ?? 'No Admission No.'}`
-              : 'Sync from FormFlow Desktop to begin'}
+              : 'Review a scanned form in the dashboard'}
           </p>
         </div>
 

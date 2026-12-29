@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import { DataSettings } from './DataSettings';
+import { Overview } from './Overview';
 import { PairingView } from './PairingView';
 import { ReceivedPages } from './ReceivedPages';
 
 const VIEWS = [
-  ['overview', 'Overview'],
-  ['pairing', 'Pair scanner'],
-  ['records', 'Student records'],
-  ['batches', 'Batches'],
-  ['settings', 'Settings']
+  ['overview', 'Home'],
+  ['pairing', 'Connect phone'],
+  ['records', 'Review forms'],
+  ['settings', 'Backup and data']
 ] as const;
 
 type ViewId = (typeof VIEWS)[number][0];
 
-// Hash routing: extension pages have no server to resolve paths.
 function viewFromHash(): ViewId {
   const id = window.location.hash.slice(1);
   return VIEWS.find(([view]) => view === id)?.[0] ?? 'overview';
@@ -29,27 +28,22 @@ export function Dashboard() {
   }, []);
 
   return (
-    <div className="min-h-screen">
-      <nav className="flex flex-wrap gap-4 bg-forest-950 text-white px-6 py-3 text-sm">
-        <strong>FormFlow</strong>
+    <div className="min-h-screen md:flex bg-[#F5F7F6] text-slate-900">
+      <nav className="bg-forest-950 text-emerald-100 p-3 md:w-52 md:shrink-0 flex md:block gap-1 overflow-x-auto">
+        <p className="hidden md:block text-white text-lg font-semibold px-3 py-3">FormFlow</p>
         {VIEWS.map(([id, label]) => (
           <a key={id} href={`#${id}`} aria-current={id === view ? 'page' : undefined}
-            className={id === view ? 'underline' : 'text-emerald-200'}>
+            className={`block whitespace-nowrap rounded-md px-3 py-2 text-sm ${id === view ? 'bg-white text-slate-900 font-medium' : 'hover:bg-forest-800'}`}>
             {label}
           </a>
         ))}
       </nav>
-      <main className="p-6">
-        <h1 className="text-lg font-semibold">{VIEWS.find(([id]) => id === view)?.[1]}</h1>
-        {view === 'records' ? (
-          <ReceivedPages />
-        ) : view === 'pairing' ? (
-          <PairingView />
-        ) : view === 'settings' ? (
-          <DataSettings />
-        ) : (
-          <p className="mt-2 text-sm">Not migrated yet. Keep using the current web dashboard.</p>
-        )}
+      <main className="flex-1 min-w-0 p-6">
+        <h1 className="text-xl font-semibold">{VIEWS.find(([id]) => id === view)?.[1]}</h1>
+        {view === 'overview' && <Overview />}
+        {view === 'pairing' && <PairingView />}
+        {view === 'records' && <ReceivedPages />}
+        {view === 'settings' && <DataSettings />}
       </main>
     </div>
   );

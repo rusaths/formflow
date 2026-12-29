@@ -31,7 +31,7 @@ export function Header({
             }`}
           >
             <ShieldCheck className="w-3 h-3" />
-            {apiConnected ? 'Desktop Connected' : 'Offline Mode'}
+            {apiConnected ? 'Saved on this computer' : 'Storage unavailable'}
           </span>
           <button
             type="button"
