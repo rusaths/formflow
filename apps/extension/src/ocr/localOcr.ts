@@ -103,27 +103,31 @@ interface TesseractWorkerLike {
   terminate(): Promise<unknown>;
 }
 
+interface TesseractModule {
+  createWorker(lang: string, oem: number, options: Record<string, unknown>): Promise<TesseractWorkerLike>;
+}
+
 let sharedWorkerPromise: Promise<TesseractWorkerLike> | null = null;
 
-async function getTesseractWorker(): Promise<TesseractWorkerLike | null> {
+async function getTesseractWorker(): Promise<TesseractWorkerLike> {
   if (!sharedWorkerPromise) {
     sharedWorkerPromise = (async () => {
-      // Dynamic import via variable avoids static bundler resolution if tesseract.js is optional.
-      const pkg = 'tesseract.js';
-      const mod = (await import(/* @vite-ignore */ pkg)) as {
-        createWorker?: (lang?: string) => Promise<TesseractWorkerLike>;
-      };
-      if (typeof mod.createWorker !== 'function') {
-        throw new Error('createWorker unavailable');
-      }
-      return await mod.createWorker('eng');
+      const mod = (await import('tesseract.js')) as unknown as TesseractModule & { default?: TesseractModule };
+      const createWorker = mod.default?.createWorker ?? mod.createWorker;
+      // Manifest V3 forbids remote code, so every OCR file is loaded from the extension itself.
+      return createWorker('eng', 1, {
+        workerPath: chrome.runtime.getURL('ocr/worker.min.js'),
+        corePath: chrome.runtime.getURL('ocr/core'),
+        langPath: chrome.runtime.getURL('ocr/lang'),
+        workerBlobURL: false
+      });
     })();
   }
   try {
     return await sharedWorkerPromise;
-  } catch {
+  } catch (error) {
     sharedWorkerPromise = null;
-    return null;
+    throw error;
   }
 }
 
@@ -139,55 +143,18 @@ export async function terminateOcrWorker(): Promise<void> {
   }
 }
 
-async function runBrowserTextDetector(dataUrl: string): Promise<string | null> {
-  const Detector = (globalThis as { TextDetector?: new () => { detect(img: ImageBitmap): Promise<Array<{ rawValue?: string }>> } }).TextDetector;
-  if (!Detector) return null;
-  const response = await fetch(dataUrl);
-  const blob = await response.blob();
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const detector = new Detector();
-    const blocks = await detector.detect(bitmap);
-    return blocks.map((b) => b.rawValue ?? '').filter(Boolean).join('\n');
-  } finally {
-    bitmap.close();
-  }
-}
-
-/**
- * Runs on-device OCR using Tesseract.js if installed, falling back to Chromium's
- * native TextDetector API, and finally allowing manual transcription if neither is available.
- */
+/** Runs OCR on this computer. On failure the reviewer can still type the fields. */
 export async function recognizePageImage(dataUrl: string): Promise<OcrResult> {
-  const worker = await getTesseractWorker();
-  if (worker) {
+  try {
+    const worker = await getTesseractWorker();
     const out = await worker.recognize(dataUrl);
     return {
       text: (out.data?.text ?? '').trim(),
       confidence: typeof out.data?.confidence === 'number' ? Math.round(out.data.confidence) : undefined,
       engine: 'tesseract'
     };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { text: '', engine: 'manual', warning: `OCR could not run (${reason}). Type the fields manually.` };
   }
-
-  try {
-    const detected = await runBrowserTextDetector(dataUrl);
-    if (detected !== null) {
-      return {
-        text: detected.trim(),
-        engine: 'text-detector',
-        warning: detected.trim()
-          ? 'Used browser TextDetector. Review handwriting carefully.'
-          : 'No text detected automatically. Type or edit fields manually.'
-      };
-    }
-  } catch {
-    // Fall through to manual mode.
-  }
-
-  return {
-    text: '',
-    engine: 'manual',
-    warning:
-      'On-device Tesseract worker is not installed yet (run: corepack pnpm --filter @formflow/extension add tesseract.js). You can still type or paste text and edit fields manually.'
-  };
 }

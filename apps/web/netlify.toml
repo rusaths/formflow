@@ -1,0 +1,16 @@
+# Used only by the scanner site (Netlify "Package directory" = apps/web).
+# Paths are relative to the repository root.
+[build]
+  command = "pnpm --filter @formflow/web exec vite build -c vite.scanner.config.ts"
+  publish = "apps/web/dist/scanner"
+
+# Stops the old API functions from being deployed with the scanner.
+[functions]
+  directory = "apps/web/no-functions"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Referrer-Policy = "no-referrer"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
