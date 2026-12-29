@@ -1,0 +1,22 @@
+packages/shared-types typecheck$ tsc --noEmit
+packages/shared-types typecheck: Done
+packages/form-schema typecheck$ tsc --noEmit
+services/ocr-engine typecheck$ tsc --noEmit
+packages/shared-utils typecheck$ tsc --noEmit
+packages/field-mapping typecheck$ tsc --noEmit
+packages/field-mapping typecheck: Done
+services/realtime typecheck$ tsc --noEmit
+packages/shared-utils typecheck: Done
+services/ocr-engine typecheck: Done
+packages/form-schema typecheck: Done
+packages/validation typecheck$ tsc --noEmit
+services/realtime typecheck: Done
+packages/validation typecheck: Done
+services/ai-extraction typecheck$ tsc --noEmit
+apps/web typecheck$ tsc --noEmit
+apps/extension typecheck$ tsc --noEmit
+services/ai-extraction typecheck: Done
+services/api typecheck$ tsc --noEmit
+apps/extension typecheck: Done
+apps/web typecheck: Done
+services/api typecheck: Done
