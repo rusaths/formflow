@@ -57,7 +57,7 @@ export function ReceivedPages() {
         .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
       setPages(docs);
       if (docs.length > 0 && (!keepSelection || !docs.some((d) => d.key === selectedKey))) {
-        setSelectedKey(docs[0].key);
+        setSelectedKey(docs[0]?.key ?? '');
       } else if (docs.length === 0) {
         setSelectedKey('');
       }
