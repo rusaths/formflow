@@ -11,7 +11,8 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        sidepanel: path.resolve(__dirname, 'sidepanel.html')
+        sidepanel: path.resolve(__dirname, 'sidepanel.html'),
+        dashboard: path.resolve(__dirname, 'dashboard.html')
       }
     }
   }
