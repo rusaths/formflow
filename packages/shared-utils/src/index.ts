@@ -48,3 +48,4 @@ export function redactForLog(value: string | null | undefined): string {
 }
 
 export * from './pairing';
+export * from './transfer';
