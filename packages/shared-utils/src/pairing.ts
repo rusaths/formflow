@@ -65,3 +65,15 @@ export async function readScanner(config: FirebaseConfig, user: SignedInUser, se
   if (!res.ok) throw new Error(`Could not check the pairing (${res.status}).`);
   return res.json();
 }
+
+/** Writes a signed connection description. Each can be written only once. */
+export async function writeSignal(config: FirebaseConfig, user: SignedInUser, sessionId: string, name: 'offer' | 'answer', value: string): Promise<void> {
+  const res = await fetch(sessionUrl(config, user, `${sessionId}/${name}`), { method: 'PUT', body: JSON.stringify(value) });
+  if (!res.ok) throw new Error(`Could not send the connection details (${res.status}).`);
+}
+
+export async function readSignal(config: FirebaseConfig, user: SignedInUser, sessionId: string, name: 'offer' | 'answer'): Promise<string | null> {
+  const res = await fetch(sessionUrl(config, user, `${sessionId}/${name}`));
+  if (!res.ok) throw new Error(`Could not read the connection details (${res.status}).`);
+  return res.json();
+}

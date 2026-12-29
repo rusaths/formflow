@@ -18,6 +18,10 @@ try {
   check('one scanner can pair', await pairing.claimInvitation(config, scanner, first.sessionId));
   check('a second scanner is rejected', !(await pairing.claimInvitation(config, intruder, first.sessionId)));
   check('the desktop sees the session', await canRead(desktop, path));
+  const writes = (user, name) => pairing.writeSignal(config, user, first.sessionId, name, 'x').then(() => true, () => false);
+  check('the scanner cannot write the offer', !(await writes(scanner, 'offer')));
+  check('the desktop can write the offer', await writes(desktop, 'offer'));
+  check('the scanner can write the answer', await writes(scanner, 'answer'));
 } finally {
   await pairing.revokeInvitation(config, desktop, first.sessionId);
 }

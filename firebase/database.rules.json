@@ -13,6 +13,14 @@
           ".write": "auth != null && !data.exists() && newData.val() === auth.uid && root.child('pairings').child($id).child('owner').exists() && root.child('pairings').child($id).child('owner').val() !== auth.uid && root.child('pairings').child($id).child('createdAt').val() + 300000 > now",
           ".validate": "newData.isString()"
         },
+        "offer": {
+          ".write": "auth != null && !data.exists() && root.child('pairings').child($id).child('owner').val() === auth.uid",
+          ".validate": "newData.isString() && newData.val().length < 20000"
+        },
+        "answer": {
+          ".write": "auth != null && !data.exists() && root.child('pairings').child($id).child('scanner').val() === auth.uid",
+          ".validate": "newData.isString() && newData.val().length < 20000"
+        },
         "$other": { ".validate": false }
       }
     }
