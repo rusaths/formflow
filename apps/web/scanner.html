@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>FormFlow Scanner</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      video { width: 100%; max-height: 60vh; background: #000; }
+      button { font-size: 1rem; padding: .75rem 1rem; margin: .25rem .25rem .25rem 0; }
+      li img { width: 6rem; vertical-align: middle; }
+    </style>
+  </head>
+  <body>
+    <p id="status" role="status">Open this page by scanning the QR code in the extension.</p>
+    <video id="video" autoplay playsinline muted></video>
+    <button id="capture" disabled>Capture page</button>
+    <button id="send" disabled>Send pages</button>
+    <ol id="pages"></ol>
+    <script type="module" src="/src/scanner.ts"></script>
+  </body>
+</html>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { DataSettings } from './DataSettings';
 import { PairingView } from './PairingView';
+import { ReceivedPages } from './ReceivedPages';
 
 const VIEWS = [
   ['overview', 'Overview'],
@@ -40,7 +41,9 @@ export function Dashboard() {
       </nav>
       <main className="p-6">
         <h1 className="text-lg font-semibold">{VIEWS.find(([id]) => id === view)?.[1]}</h1>
-        {view === 'pairing' ? (
+        {view === 'records' ? (
+          <ReceivedPages />
+        ) : view === 'pairing' ? (
           <PairingView />
         ) : view === 'settings' ? (
           <DataSettings />
