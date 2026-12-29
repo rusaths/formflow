@@ -1,5 +1,35 @@
 import { STORES, type Records, type Store } from './backup';
 
+export type ReviewStatus = 'unprocessed' | 'ocr_done' | 'reviewed';
+
+export interface ReviewedFields {
+  fullName: string;
+  nameWithInitials: string;
+  dateOfBirth: string;
+  gender: string;
+  nicOrBirthCertNo: string;
+  gradeApplying: string;
+  medium: string;
+  guardianName: string;
+  guardianPhone: string;
+  address: string;
+  previousSchool: string;
+  notes: string;
+}
+
+export interface StoredDocument extends Record<string, unknown> {
+  key: string;
+  mimeType: string;
+  dataUrl: string;
+  createdAt: string;
+  updatedAt?: string;
+  reviewStatus?: ReviewStatus;
+  ocrText?: string;
+  ocrConfidence?: number;
+  fields?: ReviewedFields;
+  studentId?: string;
+}
+
 // Extension pages (side panel and dashboard) share this database.
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -48,6 +78,53 @@ export function mergeRecords(records: Records): Promise<void> {
       for (const row of records[store]) tx.objectStore(store).put(row);
     }
   });
+}
+
+/** Updates a single scanned document in place without touching other stores. */
+export function updateDocument(key: string, patch: Partial<StoredDocument>): Promise<void> {
+  return transact('readwrite', (tx) => {
+    const store = tx.objectStore('documents');
+    const getReq = store.get(key);
+    getReq.onsuccess = () => {
+      const existing = getReq.result as StoredDocument | undefined;
+      if (!existing) return;
+      store.put({
+        ...existing,
+        ...patch,
+        key,
+        updatedAt: new Date().toISOString()
+      });
+    };
+  });
+}
+
+/** Saves a reviewed document and creates or updates its linked student record. */
+export function saveReviewedStudent(
+  doc: StoredDocument,
+  fields: ReviewedFields,
+  ocrText: string,
+  ocrConfidence?: number
+): Promise<string> {
+  const studentId = doc.studentId || `stu-${doc.key}`;
+  const now = new Date().toISOString();
+  return transact('readwrite', (tx) => {
+    tx.objectStore('documents').put({
+      ...doc,
+      ocrText,
+      ocrConfidence,
+      fields,
+      reviewStatus: 'reviewed' satisfies ReviewStatus,
+      studentId,
+      updatedAt: now
+    });
+    tx.objectStore('students').put({
+      id: studentId,
+      sourceDocumentKey: doc.key,
+      ...fields,
+      status: 'reviewed',
+      updatedAt: now
+    });
+  }).then(() => studentId);
 }
 
 export function deleteAllRecords(): Promise<void> {
