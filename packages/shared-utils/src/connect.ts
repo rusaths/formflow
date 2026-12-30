@@ -12,7 +12,13 @@ export function createPeer(turn: TurnSettings = {}): RTCPeerConnection {
   const { url, username, credential } = turn;
   if (!url || !username || !credential) return new RTCPeerConnection(RTC);
   const urls = url.split(',').map((u) => u.trim());
-  return new RTCPeerConnection({ iceServers: [...RTC.iceServers!, { urls, username, credential }] });
+  try {
+    return new RTCPeerConnection({ iceServers: [...RTC.iceServers!, { urls, username, credential }] });
+  } catch (error) {
+    // A mistyped TURN address must not block pairing on the same network.
+    console.warn('TURN settings ignored:', error);
+    return new RTCPeerConnection(RTC);
+  }
 }
 
 async function until<T>(peer: RTCPeerConnection, read: () => Promise<T | null | undefined> | T | null | undefined, ms = 60_000): Promise<T> {
