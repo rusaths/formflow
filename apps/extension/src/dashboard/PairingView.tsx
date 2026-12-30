@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import QRCode from 'qrcode';
 import {
   buildPairingLink, connectDesktop, createInvitation, createPeer, heartbeat, readScanner, receiveFiles, revokeInvitation, signInAnonymously,
@@ -10,8 +10,7 @@ const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
   databaseUrl: import.meta.env.VITE_FIREBASE_DATABASE_URL
 };
-const scannerUrl = import.meta.env.VITE_SCANNER_URL || 'https://scanner.invalid/';
-const button = 'rounded border border-slate-300 bg-white px-3 py-1.5 cursor-pointer disabled:opacity-50';
+const button = 'rounded-full border border-white/70 bg-white/50 backdrop-blur-xl shadow-lg px-4 py-2 cursor-pointer disabled:opacity-50';
 
 type Status = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'lost' | 'expired';
 interface Session { user: SignedInUser; invitation: Invitation; deadline: number; peer?: RTCPeerConnection; stop?: () => void }
@@ -28,114 +27,100 @@ async function saveDocument(info: { id: string; mimeType: string }, data: ArrayB
   ] });
 }
 
-export function PairingView() {
-  const [status, setStatus] = useState<Status>('idle');
-  const [link, setLink] = useState('');
-  const [qr, setQr] = useState('');
-  const [error, setError] = useState('');
-  const [received, setReceived] = useState(0);
-  const session = useRef<Session | null>(null);
-  const generation = useRef(0); // Discards results from a cancelled attempt.
+// The session lives outside the component, so changing views keeps the pairing.
+let view = { status: 'idle' as Status, token: '', qr: '', error: '', received: 0 };
+const listeners = new Set<() => void>();
+const set = (next: Partial<typeof view>) => { view = { ...view, ...next }; listeners.forEach((l) => l()); };
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+let session: Session | null = null;
+let generation = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
 
-  const fail = (reason: unknown) => setError(reason instanceof Error ? reason.message : 'Pairing failed.');
+const fail = (reason: unknown) => set({ error: reason instanceof Error ? reason.message : 'Pairing failed.' });
 
-  const end = async (next: Status) => {
-    generation.current += 1;
-    const old = session.current;
-    session.current = null;
-    setStatus(next);
-    setQr('');
-    setLink('');
-    old?.stop?.();
-    old?.peer?.close();
-    // A connected session has already removed its signalling data.
-    if (old && !old.stop) await revokeInvitation(config, old.user, old.invitation.sessionId).catch(fail);
-  };
+async function end(next: Status) {
+  generation += 1;
+  clearInterval(timer);
+  const old = session;
+  session = null;
+  set({ status: next, qr: '', token: '' });
+  old?.stop?.();
+  old?.peer?.close();
+  if (old && !old.stop) await revokeInvitation(config, old.user, old.invitation.sessionId).catch(fail);
+}
 
-  const start = async () => {
-    setError('');
-    await end('creating');
-    const attempt = generation.current;
-    try {
-      const user = await signInAnonymously(config);
-      const invitation = await createInvitation(config, user);
-      const url = buildPairingLink(scannerUrl, invitation);
-      const image = await QRCode.toDataURL(url, { width: 240 });
-      if (attempt !== generation.current) {
-        return await revokeInvitation(config, user, invitation.sessionId);
-      }
-      setReceived(0);
-      session.current = { user, invitation, deadline: Date.now() + 300_000 };
-      setLink(url);
-      setQr(image);
-      setStatus('waiting');
-    } catch (reason) {
-      if (attempt === generation.current) setStatus('idle');
-      fail(reason);
-    }
-  };
+async function connect(current: Session) {
+  clearInterval(timer);
+  set({ status: 'connecting', qr: '', token: '' });
+  const peer = createPeer({ url: import.meta.env.VITE_TURN_URL, username: import.meta.env.VITE_TURN_USERNAME, credential: import.meta.env.VITE_TURN_CREDENTIAL });
+  current.peer = peer;
+  try {
+    const channel = await connectDesktop({ config, user: current.user, invitation: current.invitation, peer });
+    if (session !== current) return;
+    receiveFiles(channel, async (info, data) => {
+      await saveDocument(info, data);
+      set({ received: view.received + 1 });
+    });
+    current.stop = heartbeat(channel, () => void end('lost'));
+    set({ status: 'connected' });
+    await revokeInvitation(config, current.user, current.invitation.sessionId).catch(fail);
+  } catch (reason) {
+    if (session !== current) return;
+    fail(reason);
+    await end('idle');
+  }
+}
 
-  const connect = async (current: Session) => {
-    setStatus('connecting');
-    setQr('');
-    setLink('');
-    const peer = createPeer({ url: import.meta.env.VITE_TURN_URL, username: import.meta.env.VITE_TURN_USERNAME, credential: import.meta.env.VITE_TURN_CREDENTIAL });
-    current.peer = peer;
-    try {
-      const channel = await connectDesktop({ config, user: current.user, invitation: current.invitation, peer });
-      if (session.current !== current) return;
-      receiveFiles(channel, async (info, data) => {
-        await saveDocument(info, data);
-        setReceived((count) => count + 1);
-      });
-      current.stop = heartbeat(channel, () => void end('lost'));
-      setStatus('connected');
-      await revokeInvitation(config, current.user, current.invitation.sessionId).catch(fail);
-    } catch (reason) {
-      if (session.current !== current) return;
-      fail(reason);
-      await end('idle');
-    }
-  };
-
-  useEffect(() => {
-    if (status !== 'waiting') return;
-    const timer = setInterval(async () => {
-      const current = session.current;
-      if (!current) return;
+async function start() {
+  set({ error: '' });
+  await end('creating');
+  const attempt = generation;
+  try {
+    const user = await signInAnonymously(config);
+    const invitation = await createInvitation(config, user);
+    // Plain text, not a link: [session and secret]
+    const token = `[${new URL(buildPairingLink('https://pair.invalid/', invitation)).hash.slice(1)}]`;
+    const qr = await QRCode.toDataURL(token, { width: 240 });
+    if (attempt !== generation) return await revokeInvitation(config, user, invitation.sessionId);
+    const current: Session = { user, invitation, deadline: Date.now() + 300_000 };
+    session = current;
+    set({ token, qr, received: 0, status: 'waiting' });
+    timer = setInterval(async () => {
       if (Date.now() > current.deadline) return void end('expired');
       try {
-        const scanner = await readScanner(config, current.user, current.invitation.sessionId);
-        if (scanner && session.current === current && !current.peer) await connect(current);
+        const scanner = await readScanner(config, user, invitation.sessionId);
+        if (scanner && session === current && !current.peer) await connect(current);
       } catch (reason) {
         fail(reason);
       }
     }, 2000);
-    return () => clearInterval(timer);
-  }, [status]);
+  } catch (reason) {
+    if (attempt === generation) set({ status: 'idle' });
+    fail(reason);
+  }
+}
 
-  // Leaving this view ends the session.
-  useEffect(() => () => void end('idle'), []);
-
+export function PairingView() {
+  const { status, token, qr, error, received } = useSyncExternalStore(subscribe, () => view);
   if (!config.apiKey || !config.databaseUrl) {
     return <p className="mt-4 text-sm">Firebase settings are missing. Add them to .env.local and rebuild.</p>;
   }
 
   return (
-    <div className="mt-4 space-y-3 text-sm">
+    <div className="mt-4 space-y-3 rounded-3xl border border-white/70 bg-gradient-to-br from-sky-100/80 to-violet-100/80 p-6 text-sm shadow-xl backdrop-blur-xl">
       <p role="status">{{
         idle: 'No scanner paired.',
         creating: 'Creating a QR code…',
         waiting: 'Waiting for a scanner. This code expires in 5 minutes.',
         connecting: 'Scanner found. Connecting…',
-        connected: `Connected. Files received and saved: ${received}. Keep this view open.`,
+        connected: `Connected. Files received and saved: ${received}. Keep this dashboard tab open.`,
         lost: 'The connection was lost. Create a new QR code.',
         expired: 'The code expired.'
       }[status]}</p>
       {qr && <img src={qr} alt="Pairing QR code" width={240} height={240} />}
-      {link && (
-        <button type="button" className={button} onClick={() => void navigator.clipboard.writeText(link)}>
-          Copy pairing link
+      {token && (
+        <button type="button" className={button} onClick={() => void navigator.clipboard.writeText(token)}>
+          Copy token
         </button>
       )}{' '}
       <button type="button" className={button} disabled={status === 'creating'} onClick={() => void start()}>

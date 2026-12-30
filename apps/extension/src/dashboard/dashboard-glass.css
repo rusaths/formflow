@@ -1,0 +1,3 @@
+body { background: radial-gradient(at 10% 0%, #bfdbfe, transparent 50%), radial-gradient(at 100% 100%, #ddd6fe, transparent 50%), #f5f8ff; background-attachment: fixed; }
+.ff-glass aside, .ff-glass section { padding: 14px; border-radius: 24px; border: 1px solid #ffffffcc; background: #ffffff73; backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 16px 40px #1e3a8a1f; }
+.ff-glass input, .ff-glass textarea, .ff-glass button { border-radius: 12px; }

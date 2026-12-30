@@ -14,6 +14,9 @@ import {
   type ReviewStatus,
   type StoredDocument
 } from '../storage/database';
+import './dashboard-glass.css';
+
+const sectionOf = (key: unknown) => String(key).split('~')[1] ?? '';
 
 const FIELD_LABELS: Array<{ key: keyof ReviewedFields; label: string; placeholder?: string; multiline?: boolean }> = [
   { key: 'fullName', label: 'Full Name', placeholder: 'e.g. Kasun Perera' },
@@ -87,7 +90,14 @@ export function ReceivedPages() {
     }
     setOcrText(selectedPage.ocrText ?? '');
     setOcrConfidence(selectedPage.ocrConfidence);
-    setFields({ ...emptyFields(), ...(selectedPage.fields ?? {}) });
+    // Combine the fields of this student's pages; the latest edit wins.
+    const [group] = String(selectedPage.key).split('~');
+    const merged = emptyFields();
+    pages
+      .filter((page) => String(page.key).split('~')[0] === group)
+      .sort((a, b) => String(a.updatedAt ?? '').localeCompare(String(b.updatedAt ?? '')))
+      .forEach((page) => Object.entries(page.fields ?? {}).forEach(([k, v]) => { if (v) merged[k as keyof ReviewedFields] = v; }));
+    setFields(merged);
     setStatusMsg('');
     setError('');
     setZoom(1);
@@ -108,7 +118,12 @@ export function ReceivedPages() {
     try {
       const result = await recognizePageImage(selectedPage.dataUrl);
       const nextText = result.text || ocrText;
-      const mapped = parseAdmissionFields(nextText, fields);
+      let mapped = parseAdmissionFields(nextText, fields);
+      // On a guardian section, "Name" means the guardian, not the student.
+      if (sectionOf(selectedPage.key) === 'Guardian') {
+        const found = parseAdmissionFields(nextText);
+        mapped = { ...mapped, fullName: fields.fullName, guardianName: fields.guardianName || found.guardianName || found.fullName };
+      }
       setOcrText(nextText);
       setOcrConfidence(result.confidence);
       setFields(mapped);
@@ -180,7 +195,7 @@ export function ReceivedPages() {
   }
 
   return (
-    <div className="mt-4 space-y-4 text-sm">
+    <div className="ff-glass mt-4 space-y-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
         <p className="font-medium">
           {pages.length} scanned {pages.length === 1 ? 'page' : 'pages'} stored locally
@@ -242,6 +257,7 @@ export function ReceivedPages() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium text-slate-900">
                       {page.fields?.fullName || page.fields?.nameWithInitials || `Page ${idx + 1}`}
+                      {sectionOf(page.key) && ` (${sectionOf(page.key)})`}
                     </div>
                     <div className="mt-0.5 text-xs text-slate-500">
                       {page.createdAt ? new Date(page.createdAt).toLocaleString() : page.key}

@@ -39,6 +39,18 @@ export function parseAdmissionFields(rawText: string, existing?: Partial<Reviewe
         if (match && match[1]) return match[1].trim();
       }
     }
+    // Printed forms often have dotted blanks, or the value on the line below the label.
+    const tail = String.raw`\s*[:\-]\s*(.+)$`;
+    for (const [i, line] of lines.entries()) {
+      for (const pattern of patterns) {
+        const loose = new RegExp(pattern.source.replace(tail, '') + String.raw`(?:\s*[:.\-_|=]+\s*|\s{2,}|\s*$)(.*)$`, 'i');
+        const match = line.match(loose);
+        if (!match) continue;
+        const below = lines[i + 1] ?? '';
+        const value = match[1]?.trim() || (below.includes(':') ? '' : below);
+        if (value) return value;
+      }
+    }
     return '';
   };
 

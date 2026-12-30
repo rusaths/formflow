@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "gsap": "^3.12.5",
+    "jsqr": "^1.4.0",
     "@formflow/shared-utils": "workspace:*"
   },
   "devDependencies": {

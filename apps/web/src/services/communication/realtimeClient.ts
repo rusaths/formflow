@@ -120,7 +120,12 @@ export function buildMobilePairingUrl(params: {
     wsUrl = `${wsProto}//${host}:${params.apiPort ?? 4000}/ws`;
   }
 
-  const url = new URL('/mobile', webOrigin);
+  const rawOrigin = params.publicWebUrl || webOrigin;
+  const cleanOrigin = String(rawOrigin)
+    .trim()
+    .replace(/^\[|\]$/g, '');
+
+  const url = new URL('/scanner.html', cleanOrigin);
   url.searchParams.set('session', params.sessionId);
   url.searchParams.set('token', params.pairingToken);
   url.searchParams.set('ws', wsUrl);
@@ -139,7 +144,7 @@ export class DesktopPairingClient {
     private readonly desktopSecret: string,
     private readonly wsUrl: string,
     private readonly callbacks: DesktopRealtimeCallbacks
-  ) {}
+  ) { }
 
   connect(): void {
     this.closedManually = false;
@@ -266,7 +271,7 @@ export class MobilePairingClient {
     private readonly wsUrl: string,
     private readonly deviceLabel: string,
     private readonly callbacks: MobileRealtimeCallbacks
-  ) {}
+  ) { }
 
   connect(): void {
     this.closedManually = false;

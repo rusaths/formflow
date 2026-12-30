@@ -105,7 +105,8 @@ export function saveReviewedStudent(
   ocrText: string,
   ocrConfidence?: number
 ): Promise<string> {
-  const studentId = doc.studentId || `stu-${doc.key}`;
+  // Pages scanned for one student share the part of the key before '~'.
+  const studentId = doc.studentId || `stu-${String(doc.key).split('~')[0]}`;
   const now = new Date().toISOString();
   return transact('readwrite', (tx) => {
     tx.objectStore('documents').put({
