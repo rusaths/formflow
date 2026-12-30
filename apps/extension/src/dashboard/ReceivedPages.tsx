@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   emptyFields,
   parseAdmissionFields,
@@ -39,7 +39,10 @@ const STATUS_BADGE: Record<ReviewStatus, { label: string; className: string }> =
   reviewed: { label: 'Reviewed & Saved', className: 'bg-emerald-100 text-emerald-900 border-emerald-300' }
 };
 
-export function ReceivedPages() {
+export function ReceivedPages({ refresh = 0 }: { refresh?: number }) {
+  const [loadedKey, setLoadedKey] = useState('');
+  const [visionKey, setVisionKey] = useState(() => localStorage.getItem('ff-vision-key') ?? '');
+  const shownKey = useRef('');
   const [pages, setPages] = useState<StoredDocument[]>([]);
   const [selectedKey, setSelectedKey] = useState<string>('');
   const [filter, setFilter] = useState<'all' | ReviewStatus>('all');
@@ -76,6 +79,10 @@ export function ReceivedPages() {
     };
   }, []);
 
+  useEffect(() => {
+    if (refresh) void loadPages(true);
+  }, [refresh]);
+
   const selectedPage = useMemo(
     () => pages.find((page) => page.key === selectedKey) ?? null,
     [pages, selectedKey]
@@ -101,7 +108,14 @@ export function ReceivedPages() {
     setStatusMsg('');
     setError('');
     setZoom(1);
+    shownKey.current = selectedPage.key;
+    setLoadedKey(selectedPage.key);
   }, [selectedPage?.key]);
+
+  // New pages are read and filled without pressing a button.
+  useEffect(() => {
+    if (loadedKey && loadedKey === selectedPage?.key && !runningOcr && !selectedPage.reviewStatus) void handleRunOcr();
+  }, [loadedKey, runningOcr]);
 
   const filteredPages = useMemo(() => {
     if (filter === 'all') return pages;
@@ -124,9 +138,12 @@ export function ReceivedPages() {
         const found = parseAdmissionFields(nextText);
         mapped = { ...mapped, fullName: fields.fullName, guardianName: fields.guardianName || found.guardianName || found.fullName };
       }
-      setOcrText(nextText);
-      setOcrConfidence(result.confidence);
-      setFields(mapped);
+      const stillShown = shownKey.current === selectedPage.key;
+      if (stillShown) {
+        setOcrText(nextText);
+        setOcrConfidence(result.confidence);
+        setFields(mapped);
+      }
       await updateDocument(selectedPage.key, {
         ocrText: nextText,
         ocrConfidence: result.confidence,
@@ -219,6 +236,16 @@ export function ReceivedPages() {
           ))}
         </div>
       </div>
+
+      <label className="block text-xs">
+        Google Vision API key (empty: offline English OCR). With a key, scans are sent to Google.
+        <input
+          type="password"
+          value={visionKey}
+          onChange={(e) => { setVisionKey(e.target.value); localStorage.setItem('ff-vision-key', e.target.value.trim()); }}
+          className="mt-1 w-full rounded border border-slate-300 px-2 py-1"
+        />
+      </label>
 
       {error && (
         <p role="alert" className="rounded border border-red-300 bg-red-50 px-3 py-2 text-red-800">

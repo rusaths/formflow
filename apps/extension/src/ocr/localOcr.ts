@@ -3,7 +3,7 @@ import type { ReviewedFields } from '../storage/database';
 export interface OcrResult {
   text: string;
   confidence?: number;
-  engine: 'tesseract' | 'text-detector' | 'manual';
+  engine: 'tesseract' | 'vision' | 'text-detector' | 'manual';
   warning?: string;
 }
 
@@ -155,9 +155,24 @@ export async function terminateOcrWorker(): Promise<void> {
   }
 }
 
-/** Runs OCR on this computer. On failure the reviewer can still type the fields. */
+// Google Cloud Vision reads handwriting and Sinhala. The key stays in this browser.
+async function recognizeWithVision(dataUrl: string, key: string): Promise<OcrResult> {
+  const response = await fetch('https://vision.googleapis.com/v1/images:annotate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
+    body: JSON.stringify({ requests: [{ image: { content: dataUrl.split(',')[1] }, features: [{ type: 'DOCUMENT_TEXT_DETECTION' }] }] })
+  });
+  const body = await response.json();
+  const problem = body.error ?? body.responses?.[0]?.error;
+  if (problem) throw new Error(problem.message);
+  return { text: (body.responses?.[0]?.fullTextAnnotation?.text ?? '').trim(), engine: 'vision' };
+}
+
+/** Runs OCR. On failure the reviewer can still type the fields. */
 export async function recognizePageImage(dataUrl: string): Promise<OcrResult> {
   try {
+    const key = localStorage.getItem('ff-vision-key');
+    if (key) return await recognizeWithVision(dataUrl, key);
     const worker = await getTesseractWorker();
     const out = await worker.recognize(dataUrl);
     return {

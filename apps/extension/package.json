@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "gsap": "^3.12.5",
     "@formflow/field-mapping": "workspace:*",
     "@formflow/form-schema": "workspace:*",
     "@formflow/shared-types": "workspace:*",

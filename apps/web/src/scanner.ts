@@ -81,7 +81,7 @@ send.onclick = async () => {
   render();
 };
 
-const paste = Object.assign(document.createElement('button'), { textContent: 'Paste token' });
+const paste = Object.assign(document.createElement('button'), { textContent: 'Paste link' });
 send.after(paste);
 
 // Each page is tagged with its student and section, inside its ID.
@@ -95,15 +95,27 @@ next.onclick = () => { group = newGroup(); section.selectedIndex = 0; status('Ne
 capture.before(section);
 capture.after(next);
 let pasted = '';
-paste.onclick = () => { pasted = prompt('Paste the [token]')?.trim() ?? ''; };
+paste.onclick = () => { pasted = prompt('Paste the pairing link')?.trim() ?? ''; };
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const readToken = (text: string) => {
-  const inner = /^\[(.+)\]$/.exec(text)?.[1];
-  return inner ? parsePairingLink(`#${inner}`) : null;
+  try {
+    return parsePairingLink(new URL(text).hash);
+  } catch {
+    return null;
+  }
 };
 
+// Set when the camera app opened this page from the QR code.
+let opened = parsePairingLink(location.hash);
+if (opened) history.replaceState(null, '', location.pathname); // Remove the secret from the address bar.
+
 async function findInvitation(used: Set<string>) {
+  if (opened) {
+    const invitation = opened;
+    opened = null;
+    return invitation;
+  }
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d', { willReadFrequently: true })!;
   for (;;) {

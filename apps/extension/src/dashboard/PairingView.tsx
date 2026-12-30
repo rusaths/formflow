@@ -5,6 +5,8 @@ import {
   type Invitation, type SignedInUser
 } from '@formflow/shared-utils';
 import { mergeRecords } from '../storage/database';
+import gsap from 'gsap';
+import { ReceivedPages } from './ReceivedPages';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -78,8 +80,10 @@ async function start() {
   try {
     const user = await signInAnonymously(config);
     const invitation = await createInvitation(config, user);
-    // Plain text, not a link: [session and secret]
-    const token = `[${new URL(buildPairingLink('https://pair.invalid/', invitation)).hash.slice(1)}]`;
+    const scannerUrl = import.meta.env.VITE_SCANNER_URL;
+    if (!scannerUrl) throw new Error('Set VITE_SCANNER_URL in .env.local, then rebuild.');
+    // The camera app opens this link; the session token is after the #.
+    const token = buildPairingLink(scannerUrl, invitation);
     const qr = await QRCode.toDataURL(token, { width: 240 });
     if (attempt !== generation) return await revokeInvitation(config, user, invitation.sessionId);
     const current: Session = { user, invitation, deadline: Date.now() + 300_000 };
@@ -107,6 +111,7 @@ export function PairingView() {
   }
 
   return (
+    <>
     <div className="mt-4 space-y-3 rounded-3xl border border-white/70 bg-gradient-to-br from-sky-100/80 to-violet-100/80 p-6 text-sm shadow-xl backdrop-blur-xl">
       <p role="status">{{
         idle: 'No scanner paired.',
@@ -117,10 +122,10 @@ export function PairingView() {
         lost: 'The connection was lost. Create a new QR code.',
         expired: 'The code expired.'
       }[status]}</p>
-      {qr && <img src={qr} alt="Pairing QR code" width={240} height={240} />}
+      {qr && <img ref={(node) => { if (node) gsap.fromTo(node, { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.6, ease: 'back.out' }); }} key={qr} src={qr} alt="Pairing QR code" width={240} height={240} />}
       {token && (
         <button type="button" className={button} onClick={() => void navigator.clipboard.writeText(token)}>
-          Copy token
+          Copy pairing link
         </button>
       )}{' '}
       <button type="button" className={button} disabled={status === 'creating'} onClick={() => void start()}>
@@ -131,5 +136,7 @@ export function PairingView() {
       )}
       {error && <p role="alert" className="text-red-700">{error}</p>}
     </div>
+      {(status === 'connected' || received > 0) && <ReceivedPages refresh={received} />}
+    </>
   );
 }
